@@ -772,50 +772,98 @@ def run_seismic_app():
 
     #  БОКОВАЯ ПАНЕЛЬ С ПАРАМЕТРАМИ
     st.sidebar.header("⚙️ Параметры модели")
-    # ЧЕКБОКСЫ ДЛЯ ГИБРИДНОГО ГЕНЕРАТОРА
-    st.sidebar.subheader("Режимы генерации")
-    use_mc = st.sidebar.checkbox("Учитывать неопределённость (Монте-Карло)", value=False)
-    use_trends = st.sidebar.checkbox("Учитывать неоднородность слоёв", value=False)
-    enable_lateral = st.sidebar.checkbox("Включить латеральные изменения", value=False)
+
+    # # ЧЕКБОКСЫ ДЛЯ ГИБРИДНОГО ГЕНЕРАТОРА
+    # st.sidebar.subheader("Режимы генерации")
+    # use_mc = st.sidebar.checkbox("Учитывать неопределённость (Монте-Карло)", value=False)
+    # use_trends = st.sidebar.checkbox("Учитывать неоднородность слоёв", value=False)
+    # enable_lateral = st.sidebar.checkbox("Включить латеральные изменения", value=False)
+
     # Длина трассы
     st.sidebar.subheader("Параметры трассы")
     # Количество горизонтов
     num_horizons = st.sidebar.slider("Количество отражающих горизонтов", 1, 20, 3)
     # Параметры дискретизации
-    dt = st.sidebar.number_input("Интервал дискретизации dt (мс)",
-                                min_value=0.5, max_value=8.0, value=0.5, step=0.5) / 1000
+    dt = st.sidebar.number_input(
+        "Интервал дискретизации dt (мс)",
+        min_value=0.1, max_value=8.0, value=1.0, step=0.1,   # ← расширен диапазон вниз до 0.1 мс
+        help=(
+            "Шаг дискретизации по времени. Определяет частоту Найквиста "
+            "f_N = 1/(2·dt) и максимальную корректно воспроизводимую частоту.\n\n"
+            "Критерий качества: dt ≤ 1/(5·f_dom), где f_dom — доминирующая "
+            "частота вейвлета Рикера. При dt = 0.5 мс допустимо f_dom ≤ 400 Гц; "
+            "при f_dom = 30 Гц достаточно dt ≤ 6.7 мс.\n\n"
+            "Рекомендуемые значения:\n"
+            "• 0.5 мс (f_N = 1000 Гц) - стандарт съёмки высокого разрешения;\n"
+            "• 1.0 мс (f_N = 500 Гц) - стандарт морской/наземной сейсмики;\n"
+            "• 2.0–4.0 мс (f_N = 125–250 Гц) - региональные исследования."
+        )
+    ) / 1000
+    
     # Длительность записи (до 5 секунд)
     total_time = st.sidebar.number_input("Длительность записи (с)",
-                                        min_value=0.5, max_value=5.0, value=5.0)
+                                        min_value=0.5, max_value=5.0, value=2.0)
+
+    use_mc = False
+    use_trends = False
+    enable_lateral = False 
 
     # Латеральные изменения
-    if enable_lateral:
-        horizon_to_vary = st.sidebar.selectbox(
-            "Горизонт для изменения",
-            options=list(range(1, num_horizons + 1)),
-            format_func=lambda x: f"Горизонт {x}",
-            index=0
-        )
-        
-        variation_type = st.sidebar.selectbox(
-            "Тип изменения",
-            ['sinusoidal', 'linear', 'random'],
-            index=0
-        )
-        
-        variation_amplitude = st.sidebar.slider(
-            "Амплитуда изменения (м)",
-            min_value=0,
-            max_value=500,
-            value=50,
-            step=10
-        )
+    # if enable_lateral:
+    #     horizon_to_vary = st.sidebar.selectbox(
+    #         "Горизонт для изменения",
+    #         options=list(range(1, num_horizons + 1)),
+    #         format_func=lambda x: f"Горизонт {x}",
+    #         index=0
+    #     )
+    #     variation_type = st.sidebar.selectbox(
+    #         "Тип изменения",
+    #         ['sinusoidal', 'linear', 'random'],
+    #         index=0
+    #     )
+    #     variation_amplitude = st.sidebar.slider(
+    #         "Амплитуда изменения (м)",
+    #         min_value=0, max_value=500, value=50, step=10
+    #     )
 
     # Параметры вейвлета
     wavelet_freq = st.sidebar.slider("Частота вейвлета (Гц)", 1, 500, 30)
 
+
+
+    # Контроль dt (ориентир dt ≲ 1/(5·f))
+    dt_max_s = 1.0 / (5.0 * wavelet_freq)          # максимальный допустимый dt (с)
+    dt_max_ms = dt_max_s * 1000.0                  # в мс
+    nyquist_hz = 1.0 / (2.0 * dt)                  # частота Найквиста
+    samples_per_half_period = 1.0 / (2.0 * wavelet_freq * dt)
+
+    if dt > dt_max_s:
+        st.error(
+            f"**Нарушен критерий дискретизации.**\n\n"
+            f"Текущий шаг dt = {dt*1000:.2f} мс, допустимый - не более "
+            f"**{dt_max_ms:.2f} мс** (из условия dt ≤ 1/(5·f_dom) при f_dom = {wavelet_freq} Гц).\n\n"
+            f"• Частота Найквиста: {nyquist_hz:.1f} Гц\n"
+            f"• Отсчётов на половину периода вейвлета: "
+            f"{samples_per_half_period:.2f} (требуется ≥ 5)\n\n"
+            f"При таком dt форма вейвлета Рикера искажается, пиковая амплитуда "
+            f"занижается, в спектре появляются численные артефакты. "
+            f"Уменьшите dt или уменьшите частоту вейвлета."
+        )
+    elif samples_per_half_period < 8:
+        st.warning(
+            f"Шаг дискретизации dt = {dt*1000:.2f} мс формально допустим "
+            f"(≤ {dt_max_ms:.2f} мс), но отсчётов на половину периода вейвлета "
+            f"всего {samples_per_half_period:.2f} (рекомендуется ≥ 8 для "
+            f"высококачественной дискретизации). Частота Найквиста: {nyquist_hz:.1f} Гц."
+        )
+    else:
+        st.caption(
+            f"Дискретизация: dt = {dt*1000:.2f} мс, f_N = {nyquist_hz:.1f} Гц, "
+            f"отсчётов на полупериод вейвлета = {samples_per_half_period:.1f}"
+        )
+
+
     # Уровень шума
-    # --- ШУМ И ВОСПРОИЗВОДИМОСТЬ ---
     st.sidebar.subheader("Шум")
     noise_std = st.sidebar.slider(
         "Уровень шума λ (доля RMS трассы)", 0.0, 1.0, 0.0, 0.01,
@@ -828,7 +876,20 @@ def run_seismic_app():
 
 
     # Амплитуда
-    amplitude = st.sidebar.slider("Амплитуда", 50, 10000, 1000)
+    amplitude = st.sidebar.slider(
+        "Амплитуда A (у.е.)", 50, 10000, 1000,
+        help=(
+            "Масштабный множитель, переводящий безразмерные коэффициенты "
+            "отражения R в условные единицы записи: s(t) = A · (R * w)(t).\n\n"
+            "Единицы измерения - условные (у.е.), не привязаны к физическим "
+            "величинам. Значение A=1000 выбрано для удобства визуализации;"
+            "изменение A пропорционально меняет и сигнал, и абсолютный"
+            "уровень шума, поэтому отношение сигнал/шум (SNR) от A не зависит.\n\n"            
+            "Физический смысл A в реальной съёмке - совокупный коэффициент, "
+            "включающий энергию источника, чувствительность приёмника, "
+            "геометрическое расхождение и коэффициент усиления записи."
+        )
+    )
     # Количество трасс
     num_traces_to_generate = st.sidebar.number_input(
         "Количество трасс для генерации",
@@ -855,7 +916,7 @@ def run_seismic_app():
         densities.append(2200)
 
         for i in range(num_horizons):
-            depth = 500 + (i + 1) * ((MAX_DEPTH - 1000) // num_horizons)
+            depth = 100 + (i + 1) * ((MAX_DEPTH - 1000) // num_horizons)
             depth = min(depth, MAX_DEPTH - 200)
             depths.append(depth)
 
