@@ -51,9 +51,12 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
             traces = f.trace.raw[:]
             num_traces, num_samples = traces.shape
             
-            # Ось отсчетов 
-            sample_axis = np.arange(num_samples)
-            
+            # Ось времени (в секундах)
+            time_axis = np.arange(num_samples) * (dt_ms / 1000.0)
+            # Интервал временных маркеров — 100 мс (0.1 с)
+            timeline_interval_s = 0.1
+            timeline_color = "#FF0000"
+
             # Нормализация для отображения
             max_val = np.percentile(np.abs(traces), 98)
             if max_val == 0:
@@ -85,8 +88,9 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
             with col_set2:
                 end_tr = st.number_input(
                     "Конечная трасса",
-                    start_tr, num_traces,  # Минимум теперь равен start_tr
-                    min(num_traces, start_tr + 199),
+                    min_value=start_tr,
+                    max_value=num_traces,
+                    value=start_tr,        # 1 трасса по умолчанию
                     key="end_tr_seisee"
                 )
             with col_set3:
@@ -95,10 +99,7 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     0.1, 10.0, 1.0, 0.1,
                     key="gain_seisee"
                 )
-            
-            # Timelines
-            timeline_interval = 100
-            timeline_color = "#FF0000"
+
            
             fig = go.Figure()
 
@@ -113,13 +114,13 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     x_offset = (start_tr + i) * spacing
                     fig.add_trace(go.Scatter(
                         x=x_offset + trace_data,
-                        y=sample_axis,
+                        y=time_axis,
                         mode='lines',
                         line=dict(color='black', width=0.8),
                         name=f'Трасса {tr_idx + 1}',
                         hovertemplate=(
                             f'<b>Трасса:</b> {tr_idx + 1}<br>'
-                            '<b>Отсчет:</b> %{y}<br>'
+                            '<b>Время:</b> %{y:.3f} с<br>'
                             '<b>Амплитуда:</b> %{x:.4f}<br>'
                             '<extra></extra>'
                         ),
@@ -132,13 +133,13 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                 fig.add_trace(go.Heatmap(
                     z=z_data,
                     x=np.arange(min(end_tr, num_traces)),
-                    y=sample_axis,
+                    y=time_axis,
                     colorscale='gray',
                     zmin=-1,
                     zmax=1,
                     hovertemplate=(
                         '<b>Трасса:</b> %{x}<br>'
-                        '<b>Отсчет:</b> %{y}<br>'
+                        '<b>Время:</b> %{y:.3f} с<br>'
                         '<b>Амплитуда:</b> %{z:.4f}<br>'
                         '<extra></extra>'
                     ),
@@ -152,14 +153,13 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                 fig.add_trace(go.Heatmap(
                     z=z_data,
                     x=np.arange(min(end_tr, num_traces)),
-                    y=sample_axis,
-                    # --- ИЗМЕНЕНА ПАЛИТРА ---
+                    y=time_axis,
                     colorscale='PuBu',
                     zmin=-1,
                     zmax=1,
                     hovertemplate=(
                         '<b>Трасса:</b> %{x}<br>'
-                        '<b>Отсчет:</b> %{y}<br>'
+                        '<b>Время:</b> %{y:.3f} с<br>'
                         '<b>Амплитуда:</b> %{z:.4f}<br>'
                         '<extra></extra>'
                     ),
@@ -168,20 +168,20 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                         title="Амплитуда",
                         thickness=15,
                         len=0.8,
-                        tickfont=dict(color="#1E1B4B")  # Темный текст для шкалы
+                        tickfont=dict(color="#1E1B4B")
                     )
                 ))
             
             # Timelines
             if show_timelines:
-                timeline_samples = np.arange(0, num_samples, timeline_interval)
-                for t_sample in timeline_samples:
+                timeline_times = np.arange(0, time_axis[-1] + timeline_interval_s, timeline_interval_s)
+                for t_time in timeline_times:
                     fig.add_shape(
                         type="line",
                         x0=start_tr,
-                        y0=t_sample,
+                        y0=t_time,
                         x1=min(end_tr, num_traces),
-                        y1=t_sample,
+                        y1=t_time,
                         line=dict(color=timeline_color, width=1, dash="dash"),
                         opacity=0.5
                     )
@@ -190,7 +190,7 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
             fig.update_layout(
                 title=f"SEG-Y Viewer (Трассы {start_tr} - {min(end_tr, num_traces)})",
                 xaxis_title="Номер трассы",
-                yaxis_title="Отсчет (Sample)",
+                yaxis_title="Время (с)",
                 height=700,
                 yaxis=dict(autorange="reversed", fixedrange=False),
                 xaxis=dict(showgrid=False, zeroline=False, fixedrange=False),
