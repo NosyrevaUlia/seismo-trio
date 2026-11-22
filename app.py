@@ -5,7 +5,8 @@ import os
 from app_seis import run_seismic_app
 from app_geo_cvae import run_geo_app
 
-# --- ВСТАВИТЬ ПОСЛЕ ИМПОРТОВ В app.py ---
+
+
 st.markdown("""
 <style>
 /* Импорт шрифтов */

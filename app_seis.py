@@ -10,6 +10,23 @@ import os
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import plotly.express as px
+from scipy.ndimage import uniform_filter1d
+
+
+
+RNG_STREAM_GEOLOGY = 1   # Монте-Карло: глубины, скорости, плотности
+RNG_STREAM_TRENDS  = 2   # микрослоистость (тренд random)
+RNG_STREAM_NOISE   = 3   # аддитивный шум трассы
+RNG_STREAM_LATERAL = 4   # латеральные вариации глубин (random)
+
+
+def make_rng(master_seed, stream_id, sub_id=0):
+    """Независимый генератор PCG64. master_seed=None -> невоспроизводимо."""
+    if master_seed is None:
+        return np.random.default_rng()
+    return np.random.default_rng(
+        np.random.SeedSequence([int(master_seed), int(stream_id), int(sub_id)])
+    )
 
 
 
@@ -129,7 +146,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     opacity=0.7
                 ))
             
-            # Color 
             # Color
             if show_color:
                 z_data = np.clip(traces_norm * gain, -1, 1).T
@@ -213,7 +229,7 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
 
 
 def save_traces_to_sgy(traces, dt_ms, filename="synthetic_section.sgy", 
-                       trace_numbers=None, title="Synthetic Section"):
+                       trace_numbers=None, title="Synthetic Section", metadata=None):
     """
     Сохранение массива трасс в SEG-Y файл.
     ----------
@@ -252,6 +268,10 @@ def save_traces_to_sgy(traces, dt_ms, filename="synthetic_section.sgy",
         text_header.append(f"C 5 Sample interval: {dt_ms} ms ({dt_us} us)")
         text_header.append(f"C 6 Data format: IEEE 32-bit float")
         text_header.append(f"C 7 Date: {np.datetime64('today')}")
+
+        if metadata:
+            for k, v in metadata.items():
+                text_header.append(f"C{len(text_header) + 1} {k}: {v}")
         
         while len(text_header) < 40:
             text_header.append(" " * 80)
@@ -343,13 +363,22 @@ class ReflectionCoefficients:
 class SeismicTraceGenerator:
     """Генератор синтетической трассы."""
 
-    def __init__(self, wavelet_freq=30, dt=0.002, noise_level=0.0, amplitude=1000):
+    def __init__(self, wavelet_freq=30, dt=0.002, noise_level=0.0, amplitude=1000,
+                 noise_seed=42, noise_per_trace=True):
         self.wavelet_freq = wavelet_freq
         self.dt = dt
         self.noise_level = noise_level
         self.amplitude = amplitude
         self.total_time = None
         self.time = None
+
+        # шум: воспроизводимость и определение единиц
+        self.noise_seed = noise_seed            # None -> невоспроизводимо
+        self.noise_per_trace = noise_per_trace  # True: своя реализация на трассу
+        self.last_noise_sigma = 0.0             # фактическая sigma (для отчёта)
+        self.last_noise_snr_db = None
+        self.last_crest_factor = None
+
         wavelet_gen = RickerWaveletGenerator(wavelet_freq=wavelet_freq, dt=dt, length=0.2)
         self.wavelet_time, self.wavelet = wavelet_gen.get_wavelet()
 
@@ -357,39 +386,45 @@ class SeismicTraceGenerator:
         self.total_time = total_time
         self.time = np.arange(0, total_time, self.dt)
 
-    def generate_from_reflectivity(self, reflectivity):
-        """Генерация трассы из временного ряда коэффициентов отражения."""
+    def generate_from_reflectivity(self, reflectivity, trace_index=None):
+        """
+        Генерация трассы из временного ряда коэффициентов отражения.
+        Свёртка с компенсацией задержки центрированного (zero-phase) вейвлета:
+        пик вейвлета ставится точно на время коэффициента отражения.
+        """
+        n = len(reflectivity)
         trace_full = np.convolve(reflectivity, self.wavelet, mode='full')
-        trace = trace_full[:len(reflectivity)]
+
+        center = int(np.argmax(np.abs(self.wavelet)))
+
+        trace = trace_full[center:center + n]
+
+        # Страховка на случай короткого вейвлета/ряда
+        if len(trace) < n:
+            trace = np.pad(trace, (0, n - len(trace)), 'constant')
+
         trace = trace * self.amplitude
 
+        self.last_noise_sigma = 0.0
+        self.last_noise_snr_db = None
+
+        rms_clean = float(np.sqrt(np.mean(trace ** 2)))
+        peak_clean = float(np.max(np.abs(trace))) if n else 0.0
+        self.last_crest_factor = (peak_clean / rms_clean) if rms_clean > 0 else None
+
         if self.noise_level > 0:
-            rms = np.sqrt(np.mean(trace ** 2))
-            if rms > 0:
-                noise = np.random.randn(len(trace)) * self.noise_level * rms
-                trace = trace + noise
+            # Нормировка по RMS
+            sigma = float(self.noise_level * rms_clean)
+            if sigma > 0:
+                sub_id = trace_index if (self.noise_per_trace and trace_index is not None) else 0
+                rng = make_rng(self.noise_seed, RNG_STREAM_NOISE, sub_id)
+                trace = trace + rng.standard_normal(n) * sigma
+                self.last_noise_sigma = sigma
+                if rms_clean > 0:
+                    self.last_noise_snr_db = float(20 * np.log10(rms_clean / sigma))
 
         return trace
 
-    def generate_from_model(self, depths, velocities, densities, total_time, trace_length=None):
-        rc = ReflectionCoefficients(depths, velocities, densities)
-        reflectivity = rc.get_reflectivity_series(self.dt, total_time)
-
-        time_axis = np.arange(0, total_time + self.dt, self.dt)
-        time_axis = time_axis[:len(reflectivity)]
-
-        trace = self.generate_from_reflectivity(reflectivity)
-
-        if trace_length is not None:
-            if len(trace) > trace_length:
-                trace = trace[:trace_length]
-                time_axis = time_axis[:trace_length]
-            elif len(trace) < trace_length:
-                pad_len = trace_length - len(trace)
-                trace = np.pad(trace, (0, pad_len), 'constant')
-                time_axis = np.arange(0, trace_length * self.dt, self.dt)
-
-        return time_axis, trace, rc
 
 
 # ГИБРИДНЫЙ ГЕНЕРАТОР
@@ -397,7 +432,8 @@ class SeismicTraceGenerator:
 class HybridGenerator:
     """Гибридный генератор, объединяющий Монте-Карло и микрослоистость"""
 
-    def __init__(self, wavelet_freq=30, dt=0.002, total_time=3.0, noise_level=0.0, amplitude=1000):
+    def __init__(self, wavelet_freq=30, dt=0.002, total_time=3.0, noise_level=0.0,
+                 amplitude=1000, seed=42, noise_per_trace=True):
         self.wavelet_freq = wavelet_freq
         self.dt = dt
         self.total_time = total_time
@@ -406,13 +442,28 @@ class HybridGenerator:
         self.num_samples = int(total_time / dt) + 1
         self.time_axis = np.arange(0, total_time + dt, dt)[:self.num_samples]
 
+        # воспроизводимость
+        self.seed = seed
+        self.noise_per_trace = noise_per_trace
+        self.reset_random_streams()
+
         self.trace_gen = SeismicTraceGenerator(
             wavelet_freq=wavelet_freq,
             dt=dt,
             noise_level=noise_level,
-            amplitude=amplitude
+            amplitude=amplitude,
+            noise_seed=42,              # фиксированный seed шума
+            noise_per_trace=noise_per_trace
         )
         self.trace_gen.set_total_time(total_time)
+
+
+    def reset_random_streams(self):
+        """Перезапуск ГПСЧ-потоков (геология/тренды/латераль) от self.seed."""
+        self.rng_geology = make_rng(self.seed, RNG_STREAM_GEOLOGY)
+        self.rng_trends = make_rng(self.seed, RNG_STREAM_TRENDS)
+        self.rng_lateral = make_rng(self.seed, RNG_STREAM_LATERAL)
+
 
     def set_total_time(self, total_time):
         self.total_time = total_time
@@ -420,21 +471,21 @@ class HybridGenerator:
         self.time_axis = np.arange(0, total_time + self.dt, self.dt)[:self.num_samples]
         self.trace_gen.set_total_time(total_time)
 
+
     @staticmethod
-    def sample_geology(distributions, enforce_sort=True):
+    def sample_geology(distributions, enforce_sort=True, rng=None):
         """Генерация одного случайного набора геологических параметров."""
-        depths = []
-        velocities = []
-        densities = []
+        rng = np.random if rng is None else rng
+        depths, velocities, densities = [], [], []
 
         for d in distributions.get('depths', []):
             dist_type = d.get('type', 'fixed')
             if dist_type == 'uniform':
-                h = np.random.uniform(d['low'], d['high'])
+                h = rng.uniform(d['low'], d['high'])
             elif dist_type == 'normal':
-                h = np.random.normal(d['mu'], d['sigma'])
+                h = rng.normal(d['mu'], d['sigma'])
             elif dist_type == 'lognormal':
-                h = np.random.lognormal(d['mu'], d['sigma'])
+                h = rng.lognormal(d['mu'], d['sigma'])
             else:
                 h = d.get('value', 1000)
             depths.append(h)
@@ -442,34 +493,32 @@ class HybridGenerator:
         for v in distributions.get('velocities', []):
             dist_type = v.get('type', 'fixed')
             if dist_type == 'normal':
-                val = np.random.normal(v['mu'], v['sigma'])
+                val = rng.normal(v['mu'], v['sigma'])
             elif dist_type == 'uniform':
-                val = np.random.uniform(v['low'], v['high'])
+                val = rng.uniform(v['low'], v['high'])
             elif dist_type == 'lognormal':
-                val = np.random.lognormal(v['mu'], v['sigma'])
+                val = rng.lognormal(v['mu'], v['sigma'])
             else:
                 val = v.get('value', 2500)
-            val = max(val, 500)
-            velocities.append(val)
+            velocities.append(max(val, 500))
 
         for r in distributions.get('densities', []):
             dist_type = r.get('type', 'fixed')
             if dist_type == 'normal':
-                val = np.random.normal(r['mu'], r['sigma'])
+                val = rng.normal(r['mu'], r['sigma'])
             elif dist_type == 'uniform':
-                val = np.random.uniform(r['low'], r['high'])
+                val = rng.uniform(r['low'], r['high'])
             elif dist_type == 'lognormal':
-                val = np.random.lognormal(r['mu'], r['sigma'])
+                val = rng.lognormal(r['mu'], r['sigma'])
             else:
                 val = r.get('value', 2200)
-            val = max(val, 1500)
-            densities.append(val)
+            densities.append(max(val, 1500))
 
         depths = np.array(depths)
         if enforce_sort and len(depths) > 1:
             depths = np.sort(depths)
+        return depths, np.array(velocities), np.array(densities)
 
-        return np.array(depths), np.array(velocities), np.array(densities)
 
     def _get_deterministic_model(self, distributions):
         """Получает детерминированную модель (средние значения параметров)."""
@@ -503,13 +552,13 @@ class HybridGenerator:
         return np.array(depths), np.array(velocities), np.array(densities)
 
     def _compute_reflectivity_with_trends(self, depths, velocities, densities, layer_trends):
-        """Расчёт коэффициентов отражения с учётом микрослоистости внутри КАЖДОГО слоя."""
+        """Расчёт коэффициентов отражения с учётом микрослоистости внутри каждого слоя."""
         reflectivity = np.zeros(self.num_samples)
 
         for i in range(len(depths) + 1):
-            if i == 0:
+            if i == 0: 
                 top = 0
-            else:
+            else:      
                 top = depths[i - 1]
 
             if i == len(depths):
@@ -548,7 +597,7 @@ class HybridGenerator:
                 rho_micro = rho0 + 10 * np.sin(2 * np.pi * (z_micro - top) / L)
             elif trend.get('type') == 'random':
                 sigma = trend.get('sigma', 50)
-                noise = np.random.normal(0, sigma, len(z_micro))
+                noise = self.rng_trends.normal(0, sigma, len(z_micro))
                 window = 5
                 kernel = np.ones(window) / window
                 noise_smooth = np.convolve(noise, kernel, mode='same')
@@ -580,13 +629,16 @@ class HybridGenerator:
 
     def generate_trace(self, distributions, layer_trends,
                        use_mc=True, use_trends=True,
-                       seed=None, verbose=False):
-        """Генерация одной трассы с учётом обоих эффектов."""
-        if seed is not None:
-            np.random.seed(seed)
+                       seed=42, verbose=False, trace_index=None):
+        """Генерация одной трассы с учетом обоих эффектов. seed здесь принудительно перезапускает потоки."""
+        if seed is not None:                 # явный перезапуск (для совместимости)
+            self.seed = seed
+            self.reset_random_streams()
 
         if use_mc:
-            depths, velocities, densities = self.sample_geology(distributions)
+            depths, velocities, densities = self.sample_geology(
+                distributions, rng=self.rng_geology
+            )
         else:
             depths, velocities, densities = self._get_deterministic_model(distributions)
 
@@ -598,8 +650,7 @@ class HybridGenerator:
             rc = ReflectionCoefficients(depths, velocities, densities)
             reflectivity = rc.get_reflectivity_series(self.dt, self.total_time)
 
-        # Используем trace_gen с правильной амплитудой
-        trace = self.trace_gen.generate_from_reflectivity(reflectivity)
+        trace = self.trace_gen.generate_from_reflectivity(reflectivity, trace_index=trace_index)
 
         # Обрезаем до нужной длины
         if len(trace) > self.num_samples:
@@ -649,8 +700,7 @@ class HybridGenerator:
         elif variation_type == 'linear':
             variation = variation_amplitude * (2 * x_positions / num_traces - 1)
         elif variation_type == 'random':
-            variation = np.random.randn(num_traces) * variation_amplitude / 2
-            from scipy.ndimage import uniform_filter1d
+            variation = self.rng_lateral.standard_normal(num_traces) * variation_amplitude / 2
             variation = uniform_filter1d(variation, size=5)
         else:
             variation = np.zeros(num_traces)
@@ -669,7 +719,7 @@ class HybridGenerator:
             # Генерация трассы с использованием гибридного подхода
             if use_mc and distributions is not None:
                 # Монте-Карло: случайные параметры для каждой трассы
-                mc_depths, mc_velocities, mc_densities = self.sample_geology(distributions)
+                mc_depths, mc_velocities, mc_densities = self.sample_geology(distributions, rng=self.rng_geology)
                 # Корректируем глубину с учетом латеральных изменений
                 mc_depths[horizon_index] = mc_depths[horizon_index] + variation[i]
                 
@@ -691,7 +741,7 @@ class HybridGenerator:
                     reflectivity = rc.get_reflectivity_series(self.dt, self.total_time)
             
             # Генерация трассы
-            trace = self.trace_gen.generate_from_reflectivity(reflectivity)
+                trace = self.trace_gen.generate_from_reflectivity(reflectivity, trace_index=i)
             
             # Обрезаем до нужной длины
             if len(trace) > num_samples:
@@ -763,8 +813,20 @@ def run_seismic_app():
 
     # Параметры вейвлета
     wavelet_freq = st.sidebar.slider("Частота вейвлета (Гц)", 1, 500, 30)
+
     # Уровень шума
-    noise_std = st.sidebar.slider("Уровень шума", 0.0, 1.0, 0.0)
+    # --- ШУМ И ВОСПРОИЗВОДИМОСТЬ ---
+    st.sidebar.subheader("Шум")
+    noise_std = st.sidebar.slider(
+        "Уровень шума λ (доля RMS трассы)", 0.0, 1.0, 0.0, 0.01,
+        help="σ шума = λ × RMS чистой трассы."
+    )
+    noise_per_trace = st.sidebar.checkbox(
+        "Независимый шум по трассам", value=True,
+        help="При выключении одна и та же реализация шума на всех трассах."
+    )
+
+
     # Амплитуда
     amplitude = st.sidebar.slider("Амплитуда", 50, 10000, 1000)
     # Количество трасс
@@ -881,12 +943,16 @@ def run_seismic_app():
     # ГЕНЕРАЦИЯ И ОТОБРАЖЕНИЕ
     try:
         # Инициализация и генерация базовой трассы
+        seed = 42 # seed на всё
+
         hybrid_gen = HybridGenerator(
             wavelet_freq=wavelet_freq,
             dt=dt,
             total_time=total_time,
             noise_level=noise_std,
-            amplitude=amplitude
+            amplitude=amplitude,
+            seed=seed,
+            noise_per_trace=noise_per_trace
         )
         
         distributions = {
@@ -897,9 +963,8 @@ def run_seismic_app():
         
         result = hybrid_gen.generate_trace(
             distributions, layer_trends,
-            use_mc=use_mc,
-            use_trends=use_trends,
-            seed=42
+            use_mc=use_mc, use_trends=use_trends,
+            trace_index=0
         )
         trace = result['trace']
         time_axis = result['time_axis']
@@ -908,10 +973,22 @@ def run_seismic_app():
         st.header("Результат генерации")
         st.info(f"Режим: **{mode}** | Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с")
 
+
+        tg = hybrid_gen.trace_gen
+        # if tg.last_noise_sigma > 0:
+        #     snr_txt = f"{tg.last_noise_snr_db:.1f} дБ" if tg.last_noise_snr_db is not None else "—"
+        #     cf_txt = f"{tg.last_crest_factor:.2f}" if tg.last_crest_factor else "—"
+        #     st.caption(
+        #         f"Шум: λ={noise_std:g}, σ={tg.last_noise_sigma:.4g} ед. ампл., "
+        #         f"SNR(RMS)={snr_txt}, crest-factor={cf_txt}, "
+        #         f"seed шума=42, независимый по трассам: {'да' if noise_per_trace else 'нет'}"
+        #     )
+
+
         # Генерация данных ансамбля трасс 
         traces_ensemble = None
         if num_traces_to_generate > 1:
-            with st.spinner(f"Генерация {num_traces_to_generate} трасс для просмотрщика..."):
+            with st.spinner(f"Генерация {num_traces_to_generate} трасс..."):
                 if enable_lateral:
                     horizon_idx = horizon_to_vary - 1
                     traces_ensemble, time_axis_ensemble, depths_varied = hybrid_gen.generate_section_with_lateral_variations(
@@ -938,18 +1015,24 @@ def run_seismic_app():
                                 for trend in layer_trends:
                                     trend_i = trend.copy()
                                     if trend['type'] == 'linear':
-                                        trend_i['k'] = trend['k'] * (1 + np.random.randn() * 0.1)
+                                        trend_i['k'] = trend['k'] * (1 + hybrid_gen.rng_trends.standard_normal() * 0.1)
                                     elif trend['type'] == 'sinusoidal':
-                                        trend_i['A'] = trend['A'] * (1 + np.random.randn() * 0.1)
-                                        trend_i['L'] = trend['L'] * (1 + np.random.randn() * 0.1)
+                                        trend_i['A'] = trend['A'] * (1 + hybrid_gen.rng_trends.standard_normal() * 0.1)
+                                        trend_i['L'] = trend['L'] * (1 + hybrid_gen.rng_trends.standard_normal() * 0.1)
                                     elif trend['type'] == 'random':
-                                        trend_i['sigma'] = trend['sigma'] * (1 + np.random.randn() * 0.1)
+                                        trend_i['sigma'] = trend['sigma'] * (1 + hybrid_gen.rng_trends.standard_normal() * 0.1)
                                     layer_trends_i.append(trend_i)
                             else:
                                 layer_trends_i = layer_trends
-                            result_i = hybrid_gen.generate_trace(distributions, layer_trends_i, use_mc=use_mc, use_trends=use_trends, seed=None)
+                            result_i = hybrid_gen.generate_trace(
+                                distributions, layer_trends_i,
+                                use_mc=use_mc, use_trends=use_trends, trace_index=i
+                            )
                         else:
-                            result_i = hybrid_gen.generate_trace(distributions, layer_trends, use_mc=use_mc, use_trends=use_trends, seed=42)
+                            result_i = hybrid_gen.generate_trace(
+                                distributions, layer_trends,
+                                use_mc=use_mc, use_trends=use_trends, trace_index=i
+                            )
                         traces_list.append(result_i['trace'])
                     traces_ensemble = np.array(traces_list)
 
@@ -963,7 +1046,14 @@ def run_seismic_app():
                     traces=traces_ensemble,
                     dt_ms=dt * 1000,
                     filename=tmp_filename,
-                    title=f"Синтетический разрез ({mode})"
+                    title=f"Синтетический разрез ({mode})",
+                    metadata={
+                        'SEED': seed, 'NOISE_LEVEL': noise_std,
+                        'NOISE_PER_TRACE': noise_per_trace, 'NOISE_SIGMA': tg.last_noise_sigma,
+                        'NOISE_SEED': 42,
+                        'WAVELET_FREQ_HZ': wavelet_freq, 'AMPLITUDE': amplitude,
+                        'RNG': 'numpy PCG64 / SeedSequence([seed,stream,trace])'
+                    }
                 )
                 with open(tmp_filename, 'rb') as f:
                     sgy_buffer = io.BytesIO(f.read())
