@@ -937,11 +937,11 @@ def run_seismic_app():
 
     # Слой 1
     velocities.append(st.sidebar.number_input(
-        "Скорость слоя 1 (м/с)",
+        "Скорость верхнего слоя (м/с)",
         min_value=500, max_value=6000, value=default_velocities[0]
     ))
     densities.append(st.sidebar.number_input(
-        "Плотность слоя 1 (кг/м³)",
+        "Плотность верхнего слоя (кг/м³)",
         min_value=1500, max_value=3500, value=default_densities[0]
     ))
 
@@ -949,11 +949,11 @@ def run_seismic_app():
     layer_trends = []
     for i in range(num_horizons):
         st.sidebar.markdown(f"---")
-        st.sidebar.markdown(f"**Горизонт {i + 2}**")
+        st.sidebar.markdown(f"**Горизонт {i + 1}**")
 
         depth_val = default_depths[i + 1] if i + 1 < len(default_depths) else 500 + i * 500
         depth = st.sidebar.number_input(
-            f"Глубина границы {i + 2} (м)",
+            f"Глубина границы между слоями {i + 1} и {i + 2} (м)",
             min_value=100, max_value=MAX_DEPTH,
             value=depth_val
         )
@@ -1032,7 +1032,8 @@ def run_seismic_app():
         mode = result['mode']
         
         st.header("Результат генерации")
-        st.info(f"Режим: **{mode}** | Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с")
+        #st.info(f"Режим: **{mode}** | Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с") когда вернем режимы
+        st.info(f"Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с")
 
 
         tg = hybrid_gen.trace_gen
@@ -1142,6 +1143,42 @@ def run_seismic_app():
         st.markdown("---")
         st.subheader("Детальный анализ базовой трассы")
 
+        # --- НАСТРОЙКИ ОТОБРАЖЕНИЯ (над графиком, для сопоставимости скриншотов) ---
+        col_scale1, col_scale2, col_scale3, col_scale4 = st.columns([2, 1, 1, 1])
+        with col_scale1:
+            fix_amp_scale = st.checkbox(
+                "Фиксировать масштаб амплитуд",
+                value=False,
+                key="fix_amp_scale",
+                help=(
+                    "Если включено, ось Y на графиках трассы и огибающей "
+                    "принимает фиксированные пределы min/max. "
+                    "Пригодится для сопоставления скриншотов при разных параметрах."
+                )
+            )
+        with col_scale2:
+            amp_min = st.number_input(
+                "min", value=-1500.0, step=100.0,
+                disabled=not fix_amp_scale, key="amp_min"
+            )
+        with col_scale3:
+            amp_max = st.number_input(
+                "max", value=1500.0, step=100.0,
+                disabled=not fix_amp_scale, key="amp_max"
+            )
+        with col_scale4:
+            st.write("")  # отступ для выравнивания
+            if fix_amp_scale:
+                if amp_min >= amp_max:
+                    st.error("min ≥ max")
+                else:
+                    st.caption(f"Диапазон: [{amp_min:.0f}; {amp_max:.0f}]")
+
+        # Основной график одиночной трассы
+        fig, ax = plt.subplots(figsize=(11, 4))
+
+
+
         # Основной график одиночной трассы
         fig, ax = plt.subplots(figsize=(11, 4))
         ax.plot(time_axis, trace, 'b-', linewidth=1.5, label='Синтетическая трасса')
@@ -1151,9 +1188,12 @@ def run_seismic_app():
                 ax.axvline(x=t, color='red', linestyle='--', alpha=0.7, label=f'Горизонт {i + 1}' if i == 0 else "")
         ax.set_xlabel('Время (с)')
         ax.set_ylabel('Амплитуда')
-        ax.set_title(f'Синтетическая сейсмическая трасса ({mode})')
+        #ax.set_title(f'Синтетическая сейсмическая трасса ({mode})') когда вернем режимы
+        ax.set_title(f'Синтетическая сейсмическая трасса')
         ax.grid(True)
         ax.legend()
+        if fix_amp_scale and amp_min < amp_max:
+            ax.set_ylim(amp_min, amp_max)
         st.pyplot(fig)
         plt.close(fig)
 
@@ -1208,6 +1248,8 @@ def run_seismic_app():
             ax5.set_xlabel('Время (с)')
             ax5.set_ylabel('Амплитуда')
             ax5.grid(True)
+            if fix_amp_scale and amp_min < amp_max:
+                ax5.set_ylim(amp_min, amp_max)
             st.pyplot(fig5)
             plt.close(fig5)
 
