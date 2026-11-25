@@ -12,101 +12,95 @@ from plotly.subplots import make_subplots
 import plotly.express as px
 from scipy.ndimage import uniform_filter1d
 
-
-
-RNG_STREAM_GEOLOGY = 1   # Монте-Карло: глубины, скорости, плотности
-RNG_STREAM_TRENDS  = 2   # микрослоистость (тренд random)
-RNG_STREAM_NOISE   = 3   # аддитивный шум трассы
-RNG_STREAM_LATERAL = 4   # латеральные вариации глубин (random)
-
+RNG_STREAM_GEOLOGY = 1
+RNG_STREAM_TRENDS  = 2
+RNG_STREAM_NOISE   = 3
+RNG_STREAM_LATERAL = 4
 
 def make_rng(master_seed, stream_id, sub_id=0):
-    """Независимый генератор PCG64. master_seed=None -> невоспроизводимо."""
     if master_seed is None:
         return np.random.default_rng()
     return np.random.default_rng(
         np.random.SeedSequence([int(master_seed), int(stream_id), int(sub_id)])
     )
 
-
-
-def render_interactive_segy_viewer(sgy_buffer, dt_ms):
-    """
-    Интерактивный просмотрщик SEG-Y файлов (стиль Seisee).
-    Параметры:
-    ----------
-    sgy_buffer : io.BytesIO        буфер с SEG-Y данными
-    dt_ms : float                  интервал дискретизации в миллисекундах
-    """
-    #st.markdown("---")
-    #st.subheader("Интерактивный просмотрщик SEG-Y")
-    
+def render_interactive_segy_viewer(sgy_buffer, dt_ms):    
     with tempfile.NamedTemporaryFile(suffix='.sgy', delete=False) as tmp_file:
         tmp_filename = tmp_file.name
         tmp_file.write(sgy_buffer.getvalue())
     
     try:
         with segyio.open(tmp_filename, ignore_geometry=True) as f:
-            # Чтение всех данных
             traces = f.trace.raw[:]
             num_traces, num_samples = traces.shape
             
-            # Ось времени (в секундах)
             time_axis = np.arange(num_samples) * (dt_ms / 1000.0)
-            # Интервал временных маркеров — 100 мс (0.1 с)
             timeline_interval_s = 0.1
             timeline_color = "#FF0000"
 
-            # Нормализация для отображения
             max_val = np.percentile(np.abs(traces), 98)
             if max_val == 0:
                 max_val = 1
             traces_norm = traces / max_val
-
 
             st.subheader("Настройки отображения")
             
             col_mode1, col_mode2, col_mode3, col_mode4 = st.columns(4)
             
             with col_mode1:
-                show_wiggle = st.checkbox("Wiggle", value=True, key="show_wiggle_seisee")
+                show_wiggle = st.checkbox("Wiggle", value=True, key="show_wiggle_seisee", 
+                help=(
+                "Отображение сейсмических трасс в виде "
+                "осциллограмм. Каждая трасса рисуется "
+                "отдельной чёрной линией со смещением по номеру трассы. "
+            ))
             with col_mode2:
-                show_gray = st.checkbox("Gray", value=False, key="show_gray_seisee")
+                show_gray = st.checkbox("Gray", value=False, key="show_gray_seisee",
+                help=(
+                "Растровое отображение в оттенках серого."
+            ))
             with col_mode3:
-                show_color = st.checkbox("Color", value=False, key="show_color_seisee")
+                show_color = st.checkbox("Color", value=False, key="show_color_seisee",
+                help=(
+                "Цветное растровое отображение. "
+                "Позволяет лучше выделять слабые отражения."
+            ))
             with col_mode4:
-                show_timelines = st.checkbox("Timelines", value=True, key="show_timelines_seisee")
-            
+                show_timelines = st.checkbox("Timelines", value=True, key="show_timelines_seisee",
+                help=(
+                "Временная шкала для оценки времён прихода отражений "
+                "и сопоставления с геологической моделью."
+            ))
+
             col_set1, col_set2, col_set3 = st.columns(3)
 
             with col_set1:
                 start_tr = st.number_input(
-                    "Начальная трасса",
-                    1, num_traces, 1,  # Начинаем с 1
+                    "Начальная трасса для отображения",
+                    1, num_traces, 1,
                     key="start_tr_seisee"
                 )
             with col_set2:
                 end_tr = st.number_input(
-                    "Конечная трасса",
+                    "Конечная трасса для отображения",
                     min_value=start_tr,
                     max_value=num_traces,
-                    value=start_tr,        # 1 трасса по умолчанию
+                    value=start_tr,
                     key="end_tr_seisee"
                 )
             with col_set3:
                 gain = st.slider(
                     "Усиление (Gain)", 
                     0.1, 10.0, 1.0, 0.1,
-                    key="gain_seisee"
+                    key="gain_seisee",
+                    help=(
+                    "Коэффициент усиления амплитуд при отображении."
+                )
                 )
 
-           
             fig = go.Figure()
-
-            # Вычитаем 1, так как внутри Python индексы начинаются с 0
             trace_indices = np.arange(start_tr - 1, min(end_tr, num_traces))
             spacing = 1.0
-            
             # Wiggle Trace
             if show_wiggle:
                 for i, tr_idx in enumerate(trace_indices):
@@ -126,7 +120,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                         ),
                         showlegend=False
                     ))
-            
             # Gray
             if show_gray:
                 z_data = np.clip(traces_norm * gain, -1, 1).T
@@ -146,7 +139,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     showscale=False,
                     opacity=0.7
                 ))
-            
             # Color
             if show_color:
                 z_data = np.clip(traces_norm * gain, -1, 1).T
@@ -171,7 +163,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                         tickfont=dict(color="#1E1B4B")
                     )
                 ))
-            
             # Timelines
             if show_timelines:
                 timeline_times = np.arange(0, time_axis[-1] + timeline_interval_s, timeline_interval_s)
@@ -185,8 +176,7 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                         line=dict(color=timeline_color, width=1, dash="dash"),
                         opacity=0.5
                     )
-
-            # Зум колёсиком
+            # Зум
             fig.update_layout(
                 title=f"SEG-Y Viewer (Трассы {start_tr} - {min(end_tr, num_traces)})",
                 xaxis_title="Номер трассы",
@@ -196,12 +186,10 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                 xaxis=dict(showgrid=False, zeroline=False, fixedrange=False),
                 hovermode='closest',
                 dragmode='pan',
-                # --- НОВЫЕ СТРОКИ ---
                 plot_bgcolor='rgba(255, 255, 255, 0.3)',
                 paper_bgcolor='rgba(0,0,0,0)',
                 font=dict(family="Segoe UI, sans-serif", color="#1E1B4B")
             )
-            
             st.plotly_chart(
                 fig, use_container_width=True,
                 config={
@@ -211,7 +199,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     'displaylogo': False
                 }
             )
-            
             # Статистика
             col_exp1, col_exp2 = st.columns(2)
             with col_exp1:
@@ -222,7 +209,6 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
                     st.write(f"**Макс. амплитуда (до нормировки):** {max_val:.2f}")
                     st.write(f"**Средняя амплитуда:** {np.mean(np.abs(traces)):.2f}")
                     st.write(f"**RMS амплитуда:** {np.sqrt(np.mean(traces**2)):.2f}")
-    
     finally:
         if os.path.exists(tmp_filename):
             os.unlink(tmp_filename)
@@ -230,35 +216,19 @@ def render_interactive_segy_viewer(sgy_buffer, dt_ms):
 
 def save_traces_to_sgy(traces, dt_ms, filename="synthetic_section.sgy", 
                        trace_numbers=None, title="Synthetic Section", metadata=None):
-    """
-    Сохранение массива трасс в SEG-Y файл.
-    ----------
-    traces : np.ndarray                                  массив трасс размером (num_traces, num_samples)
-    dt_ms : float                                        интервал дискретизации в миллисекундах
-    filename : str                                       имя выходного файла
-    trace_numbers : list или np.ndarray, optional        номера трасс (если None, будут 1, 2, 3, ...)
-    title : str                                          текстовое описание для заголовка
-    ----------
-    filename : str                                       имя созданного файла
-    """
-    
     num_traces, num_samples = traces.shape
     dt_us = int(dt_ms * 1000)
     
-    # Создание спецификации файла
     spec = segyio.spec()
     spec.ilines = range(1, num_traces + 1)
     spec.xlines = [1]
     spec.samples = range(num_samples)
     spec.format = 5
-    
     with segyio.create(filename, spec) as f:
-        
         # Бинарный заголовок
         f.bin[segyio.BinField.Interval] = dt_us
         f.bin[segyio.BinField.Samples] = num_samples
         f.bin[segyio.BinField.Format] = 5
-        
         # Текстовый заголовок
         text_header = []
         text_header.append(f"C 1 {title}")
@@ -268,24 +238,18 @@ def save_traces_to_sgy(traces, dt_ms, filename="synthetic_section.sgy",
         text_header.append(f"C 5 Sample interval: {dt_ms} ms ({dt_us} us)")
         text_header.append(f"C 6 Data format: IEEE 32-bit float")
         text_header.append(f"C 7 Date: {np.datetime64('today')}")
-
         if metadata:
             for k, v in metadata.items():
                 text_header.append(f"C{len(text_header) + 1} {k}: {v}")
-        
         while len(text_header) < 40:
             text_header.append(" " * 80)
-        
         text_bytes = "\n".join(text_header)[:3200].encode('ascii', errors='ignore')
         f.text[0] = text_bytes.ljust(3200, b' ')
-        
         # Трассы и заголовки
         for i in range(num_traces):
             trace_num = i + 1 if trace_numbers is None else trace_numbers[i]
-            
             # Данные трассы
             f.trace[i] = traces[i].astype(np.float32)
-            
             # Заголовок трассы
             f.header[i][segyio.TraceField.TraceNumber] = trace_num
             f.header[i][segyio.TraceField.TraceIdentifier] = 1
@@ -293,19 +257,9 @@ def save_traces_to_sgy(traces, dt_ms, filename="synthetic_section.sgy",
             f.header[i][segyio.TraceField.CDP_TRACE] = i + 1
             f.header[i][segyio.TraceField.TRACE_SEQUENCE_LINE] = i + 1
             f.header[i][segyio.TraceField.TRACE_SEQUENCE_FILE] = i + 1
-    
     return filename
-
-
-
-
-
-
-# КЛАССЫ ДЛЯ ГЕНЕРАЦИИ
-
+#Генерация
 class RickerWaveletGenerator:
-    """Генератор вейвлета Рикера."""
-
     def __init__(self, wavelet_freq=30, dt=0.002, length=0.128):
         self.wavelet_freq = wavelet_freq
         self.dt = dt
@@ -322,10 +276,7 @@ class RickerWaveletGenerator:
     def get_wavelet(self):
         return self.wavelet_time, self.wavelet
 
-
 class ReflectionCoefficients:
-    """Расчёт коэффициентов отражения."""
-
     def __init__(self, depths, velocities, densities):
         self.depths = np.array(depths)
         self.velocities = np.array(velocities)
@@ -361,8 +312,6 @@ class ReflectionCoefficients:
 
 
 class SeismicTraceGenerator:
-    """Генератор синтетической трассы."""
-
     def __init__(self, wavelet_freq=30, dt=0.002, noise_level=0.0, amplitude=1000,
                  noise_seed=42, noise_per_trace=True):
         self.wavelet_freq = wavelet_freq
@@ -371,14 +320,11 @@ class SeismicTraceGenerator:
         self.amplitude = amplitude
         self.total_time = None
         self.time = None
-
-        # шум: воспроизводимость и определение единиц
-        self.noise_seed = noise_seed            # None -> невоспроизводимо
-        self.noise_per_trace = noise_per_trace  # True: своя реализация на трассу
-        self.last_noise_sigma = 0.0             # фактическая sigma (для отчёта)
+        self.noise_seed = noise_seed
+        self.noise_per_trace = noise_per_trace
+        self.last_noise_sigma = 0.0
         self.last_noise_snr_db = None
         self.last_crest_factor = None
-
         wavelet_gen = RickerWaveletGenerator(wavelet_freq=wavelet_freq, dt=dt, length=0.2)
         self.wavelet_time, self.wavelet = wavelet_gen.get_wavelet()
 
@@ -387,33 +333,21 @@ class SeismicTraceGenerator:
         self.time = np.arange(0, total_time, self.dt)
 
     def generate_from_reflectivity(self, reflectivity, trace_index=None):
-        """
-        Генерация трассы из временного ряда коэффициентов отражения.
-        Свёртка с компенсацией задержки центрированного (zero-phase) вейвлета:
-        пик вейвлета ставится точно на время коэффициента отражения.
-        """
         n = len(reflectivity)
         trace_full = np.convolve(reflectivity, self.wavelet, mode='full')
-
         center = int(np.argmax(np.abs(self.wavelet)))
-
         trace = trace_full[center:center + n]
-
-        # Страховка на случай короткого вейвлета/ряда
         if len(trace) < n:
             trace = np.pad(trace, (0, n - len(trace)), 'constant')
-
         trace = trace * self.amplitude
 
         self.last_noise_sigma = 0.0
         self.last_noise_snr_db = None
-
         rms_clean = float(np.sqrt(np.mean(trace ** 2)))
         peak_clean = float(np.max(np.abs(trace))) if n else 0.0
         self.last_crest_factor = (peak_clean / rms_clean) if rms_clean > 0 else None
 
         if self.noise_level > 0:
-            # Нормировка по RMS
             sigma = float(self.noise_level * rms_clean)
             if sigma > 0:
                 sub_id = trace_index if (self.noise_per_trace and trace_index is not None) else 0
@@ -422,16 +356,9 @@ class SeismicTraceGenerator:
                 self.last_noise_sigma = sigma
                 if rms_clean > 0:
                     self.last_noise_snr_db = float(20 * np.log10(rms_clean / sigma))
-
         return trace
 
-
-
-# ГИБРИДНЫЙ ГЕНЕРАТОР
-
 class HybridGenerator:
-    """Гибридный генератор, объединяющий Монте-Карло и микрослоистость"""
-
     def __init__(self, wavelet_freq=30, dt=0.002, total_time=3.0, noise_level=0.0,
                  amplitude=1000, seed=42, noise_per_trace=True):
         self.wavelet_freq = wavelet_freq
@@ -441,29 +368,23 @@ class HybridGenerator:
         self.amplitude = amplitude
         self.num_samples = int(total_time / dt) + 1
         self.time_axis = np.arange(0, total_time + dt, dt)[:self.num_samples]
-
-        # воспроизводимость
         self.seed = seed
         self.noise_per_trace = noise_per_trace
         self.reset_random_streams()
-
         self.trace_gen = SeismicTraceGenerator(
             wavelet_freq=wavelet_freq,
             dt=dt,
             noise_level=noise_level,
             amplitude=amplitude,
-            noise_seed=42,              # фиксированный seed шума
+            noise_seed=42,
             noise_per_trace=noise_per_trace
         )
         self.trace_gen.set_total_time(total_time)
 
-
     def reset_random_streams(self):
-        """Перезапуск ГПСЧ-потоков (геология/тренды/латераль) от self.seed."""
         self.rng_geology = make_rng(self.seed, RNG_STREAM_GEOLOGY)
         self.rng_trends = make_rng(self.seed, RNG_STREAM_TRENDS)
         self.rng_lateral = make_rng(self.seed, RNG_STREAM_LATERAL)
-
 
     def set_total_time(self, total_time):
         self.total_time = total_time
@@ -471,10 +392,8 @@ class HybridGenerator:
         self.time_axis = np.arange(0, total_time + self.dt, self.dt)[:self.num_samples]
         self.trace_gen.set_total_time(total_time)
 
-
     @staticmethod
     def sample_geology(distributions, enforce_sort=True, rng=None):
-        """Генерация одного случайного набора геологических параметров."""
         rng = np.random if rng is None else rng
         depths, velocities, densities = [], [], []
 
@@ -521,7 +440,6 @@ class HybridGenerator:
 
 
     def _get_deterministic_model(self, distributions):
-        """Получает детерминированную модель (средние значения параметров)."""
         depths = []
         for d in distributions.get('depths', []):
             if d.get('type') == 'uniform':
@@ -552,7 +470,6 @@ class HybridGenerator:
         return np.array(depths), np.array(velocities), np.array(densities)
 
     def _compute_reflectivity_with_trends(self, depths, velocities, densities, layer_trends):
-        """Расчёт коэффициентов отражения с учётом микрослоистости внутри каждого слоя."""
         reflectivity = np.zeros(self.num_samples)
 
         for i in range(len(depths) + 1):
@@ -630,8 +547,7 @@ class HybridGenerator:
     def generate_trace(self, distributions, layer_trends,
                        use_mc=True, use_trends=True,
                        seed=42, verbose=False, trace_index=None):
-        """Генерация одной трассы с учетом обоих эффектов. seed здесь принудительно перезапускает потоки."""
-        if seed is not None:                 # явный перезапуск (для совместимости)
+        if seed is not None:
             self.seed = seed
             self.reset_random_streams()
 
@@ -652,7 +568,6 @@ class HybridGenerator:
 
         trace = self.trace_gen.generate_from_reflectivity(reflectivity, trace_index=trace_index)
 
-        # Обрезаем до нужной длины
         if len(trace) > self.num_samples:
             trace = trace[:self.num_samples]
         elif len(trace) < self.num_samples:
@@ -678,23 +593,16 @@ class HybridGenerator:
             'mode': mode,
             'reflectivity': reflectivity
         }
-    
 
     def generate_section_with_lateral_variations(self, depths_base, velocities, densities, 
                                              horizon_index=0, variation_amplitude=50, 
                                              variation_type='sinusoidal', num_traces=100,
                                              use_mc=False, use_trends=False,
                                              distributions=None, layer_trends=None):
-        """
-        Генерация синтетического разреза с латеральными изменениями.
-        """
         num_samples = self.num_samples
         time_axis = self.time_axis
-        
-        # Массив глубин для каждой трассы
         x_positions = np.arange(num_traces)
-        
-        # Генерация вариаций глубины
+
         if variation_type == 'sinusoidal':
             variation = variation_amplitude * np.sin(2 * np.pi * x_positions / num_traces)
         elif variation_type == 'linear':
@@ -705,22 +613,16 @@ class HybridGenerator:
         else:
             variation = np.zeros(num_traces)
         
-        # Глубины для каждой трассы
         depths_array = []
         traces = []
         
         for i in range(num_traces):
-            # Копия базовых глубин
             depths_i = depths_base.copy()
-            # Изменение выбранного горизонта
             depths_i[horizon_index] = depths_base[horizon_index] + variation[i]
             depths_array.append(depths_i[horizon_index])
             
-            # Генерация трассы с использованием гибридного подхода
             if use_mc and distributions is not None:
-                # Монте-Карло: случайные параметры для каждой трассы
                 mc_depths, mc_velocities, mc_densities = self.sample_geology(distributions, rng=self.rng_geology)
-                # Корректируем глубину с учетом латеральных изменений
                 mc_depths[horizon_index] = mc_depths[horizon_index] + variation[i]
                 
                 if use_trends and layer_trends is not None:
@@ -731,7 +633,6 @@ class HybridGenerator:
                     rc = ReflectionCoefficients(mc_depths, mc_velocities, mc_densities)
                     reflectivity = rc.get_reflectivity_series(self.dt, self.total_time)
             else:
-                # Детерминированный режим с латеральными изменениями
                 if use_trends and layer_trends is not None:
                     reflectivity = self._compute_reflectivity_with_trends(
                         depths_i, velocities, densities, layer_trends
@@ -740,10 +641,8 @@ class HybridGenerator:
                     rc = ReflectionCoefficients(depths_i, velocities, densities)
                     reflectivity = rc.get_reflectivity_series(self.dt, self.total_time)
             
-            # Генерация трассы
                 trace = self.trace_gen.generate_from_reflectivity(reflectivity, trace_index=i)
             
-            # Обрезаем до нужной длины
             if len(trace) > num_samples:
                 trace = trace[:num_samples]
             elif len(trace) < num_samples:
@@ -758,57 +657,44 @@ class HybridGenerator:
         return traces, time_axis, depths_array
 
 def run_seismic_app():
-
-        #st.set_page_config(page_title="Генератор сейсмических трасс", layout="wide")
     st.title("Генератор синтетических сейсмических трасс")
     st.markdown("Настройте параметры геологической модели и получите синтетическую трассу в реальном времени.")
-
-  
-    
     if st.sidebar.button("Вернуться на главную", use_container_width=True, key="btn_back_seis"):
         st.session_state.current_page = 'home'
         st.rerun()
 
-
-    #  БОКОВАЯ ПАНЕЛЬ С ПАРАМЕТРАМИ
     st.sidebar.header("⚙️ Параметры модели")
 
-    # # ЧЕКБОКСЫ ДЛЯ ГИБРИДНОГО ГЕНЕРАТОРА
     # st.sidebar.subheader("Режимы генерации")
     # use_mc = st.sidebar.checkbox("Учитывать неопределённость (Монте-Карло)", value=False)
     # use_trends = st.sidebar.checkbox("Учитывать неоднородность слоёв", value=False)
     # enable_lateral = st.sidebar.checkbox("Включить латеральные изменения", value=False)
 
-    # Длина трассы
     st.sidebar.subheader("Параметры трассы")
-    # Количество горизонтов
-    num_horizons = st.sidebar.slider("Количество отражающих горизонтов", 1, 20, 3)
-    # Параметры дискретизации
+    num_horizons = st.sidebar.slider(
+        "Количество отражающих горизонтов", 1, 20, 3,
+        help=(
+            "Число границ раздела между слоями с различными скоростями и плотностями."
+        )
+    )
     dt = st.sidebar.number_input(
         "Интервал дискретизации dt (мс)",
-        min_value=0.1, max_value=8.0, value=1.0, step=0.1,   # ← расширен диапазон вниз до 0.1 мс
+        min_value=0.1, max_value=8.0, value=1.0, step=0.1,
         help=(
-            "Шаг дискретизации по времени. Определяет частоту Найквиста "
-            "f_N = 1/(2·dt) и максимальную корректно воспроизводимую частоту.\n\n"
-            "Критерий качества: dt ≤ 1/(5·f_dom), где f_dom — доминирующая "
-            "частота вейвлета Рикера. При dt = 0.5 мс допустимо f_dom ≤ 400 Гц; "
-            "при f_dom = 30 Гц достаточно dt ≤ 6.7 мс.\n\n"
-            "Рекомендуемые значения:\n"
-            "• 0.5 мс (f_N = 1000 Гц) - стандарт съёмки высокого разрешения;\n"
-            "• 1.0 мс (f_N = 500 Гц) - стандарт морской/наземной сейсмики;\n"
-            "• 2.0–4.0 мс (f_N = 125–250 Гц) - региональные исследования."
+            "Шаг дискретизации по времени. Определяет частоту Найквиста."
         )
     ) / 1000
-    
-    # Длительность записи (до 5 секунд)
-    total_time = st.sidebar.number_input("Длительность записи (с)",
-                                        min_value=0.5, max_value=5.0, value=2.0)
-
+    total_time = st.sidebar.number_input(
+        "Длительность записи (с)",
+        min_value=0.5, max_value=5.0, value=2.0,
+        help=(
+            "Общая длина сейсмограммы в секундах."
+        )
+    )
     use_mc = False
     use_trends = False
     enable_lateral = False 
 
-    # Латеральные изменения
     # if enable_lateral:
     #     horizon_to_vary = st.sidebar.selectbox(
     #         "Горизонт для изменения",
@@ -826,15 +712,16 @@ def run_seismic_app():
     #         min_value=0, max_value=500, value=50, step=10
     #     )
 
-    # Параметры вейвлета
-    wavelet_freq = st.sidebar.slider("Частота вейвлета (Гц)", 1, 500, 30)
-
-
-
-    # Контроль dt (ориентир dt ≲ 1/(5·f))
-    dt_max_s = 1.0 / (5.0 * wavelet_freq)          # максимальный допустимый dt (с)
-    dt_max_ms = dt_max_s * 1000.0                  # в мс
-    nyquist_hz = 1.0 / (2.0 * dt)                  # частота Найквиста
+    wavelet_freq = st.sidebar.slider(
+        "Частота вейвлета (Гц)", 1, 500, 30,
+        help=(
+            "Доминирующая частота вейвлета Рикера f_d (Гц). "
+            "Определяет разрешающую способность и спектр сигнала."
+        )
+    )
+    dt_max_s = 1.0 / (5.0 * wavelet_freq)
+    dt_max_ms = dt_max_s * 1000.0
+    nyquist_hz = 1.0 / (2.0 * dt)
     samples_per_half_period = 1.0 / (2.0 * wavelet_freq * dt)
 
     if dt > dt_max_s:
@@ -862,51 +749,41 @@ def run_seismic_app():
             f"отсчётов на полупериод вейвлета = {samples_per_half_period:.1f}"
         )
 
-
-    # Уровень шума
     st.sidebar.subheader("Шум")
     noise_std = st.sidebar.slider(
         "Уровень шума λ (доля RMS трассы)", 0.0, 1.0, 0.0, 0.01,
-        help="σ шума = λ × RMS чистой трассы."
+        help=("σ шума = λ * RMS чистой трассы.")
     )
     noise_per_trace = st.sidebar.checkbox(
         "Независимый шум по трассам", value=True,
-        help="При выключении одна и та же реализация шума на всех трассах."
+        help=("При выключении одна и та же реализация шума на всех трассах.")
     )
 
-
-    # Амплитуда
     amplitude = st.sidebar.slider(
         "Амплитуда A (у.е.)", 50, 10000, 1000,
         help=(
             "Масштабный множитель, переводящий безразмерные коэффициенты "
             "отражения R в условные единицы записи: s(t) = A · (R * w)(t).\n\n"
             "Единицы измерения - условные (у.е.), не привязаны к физическим "
-            "величинам. Значение A=1000 выбрано для удобства визуализации;"
-            "изменение A пропорционально меняет и сигнал, и абсолютный"
-            "уровень шума, поэтому отношение сигнал/шум (SNR) от A не зависит.\n\n"            
-            "Физический смысл A в реальной съёмке - совокупный коэффициент, "
-            "включающий энергию источника, чувствительность приёмника, "
-            "геометрическое расхождение и коэффициент усиления записи."
+            "величинам."
         )
     )
-    # Количество трасс
+
     num_traces_to_generate = st.sidebar.number_input(
         "Количество трасс для генерации",
-        min_value=1,
-        max_value=50000,
-        value=100,
-        step=1
-    ) #help="Количество синтетических трасс для генерации (для вертикального отображения)"
+        min_value=1, max_value=50000, value=100, step=1,
+        help=(
+            "Число синтетических трасс в выходном разрезе. "
+            "Определяет ширину SEG-Y файла и время генерации.\n"
+            "Крупные разрезы замедляют время построения."
+        )
+    )
 
-    # ГЕОЛОГИЧЕСКАЯ МОДЕЛЬ
     st.sidebar.subheader("Геологическая модель")
 
     MAX_DEPTH = 12000
 
-
     def generate_default_values(num_horizons):
-        """Генерирует значения по умолчанию для заданного количества горизонтов"""
         depths = []
         velocities = []
         densities = []
@@ -938,11 +815,17 @@ def run_seismic_app():
     # Слой 1
     velocities.append(st.sidebar.number_input(
         "Скорость верхнего слоя (м/с)",
-        min_value=500, max_value=6000, value=default_velocities[0]
+        min_value=500, max_value=6000, value=default_velocities[0],
+        help=(
+            "Скорость продольной волны V_p в первом (приповерхностном) слое."
+        )
     ))
     densities.append(st.sidebar.number_input(
         "Плотность верхнего слоя (кг/м³)",
-        min_value=1500, max_value=3500, value=default_densities[0]
+        min_value=1500, max_value=3500, value=default_densities[0],
+        help=(
+            "Объёмная плотность породы ρ в первом (приповерхностном) слое."
+        )
     ))
 
     # Горизонты и слои
@@ -955,25 +838,29 @@ def run_seismic_app():
         depth = st.sidebar.number_input(
             f"Глубина границы между слоями {i + 1} и {i + 2} (м)",
             min_value=100, max_value=MAX_DEPTH,
-            value=depth_val
+            value=depth_val,
+            help=(
+                f"Истинная вертикальная глубина кровли слоя {i+2} (м)."
+            )
         )
         depths.append(depth)
 
         v_val = default_velocities[i + 1] if i + 1 < len(default_velocities) else 2000 + (i + 1) * 300
         v = st.sidebar.number_input(
             f"Скорость слоя {i + 2} (м/с)",
-            min_value=500, max_value=6000, value=v_val
+            min_value=500, max_value=6000, value=v_val,
+            help=(f"Скорость продольной волны V_p в слое {i+2} (м/с).")
         )
         velocities.append(v)
 
         rho_val = default_densities[i + 1] if i + 1 < len(default_densities) else 2200 + i * 100
         rho = st.sidebar.number_input(
             f"Плотность слоя {i + 2} (кг/м³)",
-            min_value=1500, max_value=3500, value=rho_val
+            min_value=1500, max_value=3500, value=rho_val, help=(f"Объёмная плотность породы ρ в слое {i+2} (кг/м³).")
         )
         densities.append(rho)
 
-        # Тренды для каждого слоя
+        # Тренды слоев
         if use_trends:
             st.sidebar.markdown(f"**Тренд слоя {i + 1}**")
             trend_type = st.sidebar.selectbox(
@@ -995,16 +882,13 @@ def run_seismic_app():
             else:
                 layer_trends.append({'type': 'none'})
         else:
-            # Если микрослоистость выключена, добавляем пустые тренды
             layer_trends.append({'type': 'none'})
 
     if depths != sorted(depths):
         st.error("Проверьте корректность введённых параметров (глубины должны возрастать).")
 
-    # ГЕНЕРАЦИЯ И ОТОБРАЖЕНИЕ
     try:
-        # Инициализация и генерация базовой трассы
-        seed = 42 # seed на всё
+        seed = 42
 
         hybrid_gen = HybridGenerator(
             wavelet_freq=wavelet_freq,
@@ -1032,7 +916,7 @@ def run_seismic_app():
         mode = result['mode']
         
         st.header("Результат генерации")
-        #st.info(f"Режим: **{mode}** | Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с") когда вернем режимы
+        #st.info(f"Режим: **{mode}** | Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с")
         st.info(f"Длина трассы: {len(trace)} отсчетов | Время записи: {time_axis[-1]:.2f} с")
 
 
@@ -1046,8 +930,6 @@ def run_seismic_app():
         #         f"seed шума=42, независимый по трассам: {'да' if noise_per_trace else 'нет'}"
         #     )
 
-
-        # Генерация данных ансамбля трасс 
         traces_ensemble = None
         if num_traces_to_generate > 1:
             with st.spinner(f"Генерация {num_traces_to_generate} трасс..."):
@@ -1098,7 +980,6 @@ def run_seismic_app():
                         traces_list.append(result_i['trace'])
                     traces_ensemble = np.array(traces_list)
 
-        # Создание буфера SEG-Y и вызов интерактивного просмотрщика
         sgy_buffer = None
         if traces_ensemble is not None and len(traces_ensemble) > 0:
             with tempfile.NamedTemporaryFile(suffix='.sgy', delete=False) as tmp_file:
@@ -1123,10 +1004,8 @@ def run_seismic_app():
                 if os.path.exists(tmp_filename):
                     os.unlink(tmp_filename)
             
-            # Интерактивный просотрщик
             render_interactive_segy_viewer(sgy_buffer, dt_ms=dt * 1000)
 
-                # График вариаций глубин (если включен)
         if enable_lateral and 'depths_varied' in locals():
             st.subheader("Вариации глубин горизонта")
             fig_var, ax_var = plt.subplots(figsize=(12, 4))
@@ -1142,8 +1021,6 @@ def run_seismic_app():
         
         st.markdown("---")
         st.subheader("Детальный анализ базовой трассы")
-
-        # --- НАСТРОЙКИ ОТОБРАЖЕНИЯ (над графиком, для сопоставимости скриншотов) ---
         col_scale1, col_scale2, col_scale3, col_scale4 = st.columns([2, 1, 1, 1])
         with col_scale1:
             fix_amp_scale = st.checkbox(
@@ -1153,7 +1030,7 @@ def run_seismic_app():
                 help=(
                     "Если включено, ось Y на графиках трассы и огибающей "
                     "принимает фиксированные пределы min/max. "
-                    "Пригодится для сопоставления скриншотов при разных параметрах."
+                    "Необходимо для сопоставления скриншотов при разных параметрах."
                 )
             )
         with col_scale2:
@@ -1167,19 +1044,15 @@ def run_seismic_app():
                 disabled=not fix_amp_scale, key="amp_max"
             )
         with col_scale4:
-            st.write("")  # отступ для выравнивания
+            st.write("")
             if fix_amp_scale:
                 if amp_min >= amp_max:
                     st.error("min ≥ max")
                 else:
                     st.caption(f"Диапазон: [{amp_min:.0f}; {amp_max:.0f}]")
 
-        # Основной график одиночной трассы
         fig, ax = plt.subplots(figsize=(11, 4))
 
-
-
-        # Основной график одиночной трассы
         fig, ax = plt.subplots(figsize=(11, 4))
         ax.plot(time_axis, trace, 'b-', linewidth=1.5, label='Синтетическая трасса')
         rc = ReflectionCoefficients(result['depths'], result['velocities'], result['densities'])
@@ -1188,7 +1061,7 @@ def run_seismic_app():
                 ax.axvline(x=t, color='red', linestyle='--', alpha=0.7, label=f'Горизонт {i + 1}' if i == 0 else "")
         ax.set_xlabel('Время (с)')
         ax.set_ylabel('Амплитуда')
-        #ax.set_title(f'Синтетическая сейсмическая трасса ({mode})') когда вернем режимы
+        #ax.set_title(f'Синтетическая сейсмическая трасса ({mode})')
         ax.set_title(f'Синтетическая сейсмическая трасса')
         ax.grid(True)
         ax.legend()
@@ -1197,8 +1070,6 @@ def run_seismic_app():
         st.pyplot(fig)
         plt.close(fig)
 
-
-        # Вейвлет и коэффициенты
         col1, col2 = st.columns(2)
         with col1:
             wav_time, wav_vals = hybrid_gen.trace_gen.wavelet_time, hybrid_gen.trace_gen.wavelet
@@ -1223,7 +1094,6 @@ def run_seismic_app():
             st.pyplot(fig3)
             plt.close(fig3)
 
-        # Спектр
         st.markdown("---")
         st.subheader("Спектральный анализ")
         col3, col4 = st.columns(2)
@@ -1253,7 +1123,6 @@ def run_seismic_app():
             st.pyplot(fig5)
             plt.close(fig5)
 
-        # Таблицы
         st.markdown("---")
         st.subheader("Параметры модели")
         model_data = []
@@ -1278,7 +1147,6 @@ def run_seismic_app():
         if boundaries_data:
             st.table(boundaries_data)
 
-        # Экспорт
         st.markdown("---")
         st.subheader("💾 Экспорт")
         df = pd.DataFrame({"Время (с)": time_axis, "Амплитуда": trace})
@@ -1289,9 +1157,8 @@ def run_seismic_app():
         np.save(np_buffer, trace)
         st.download_button("Скачать трассу (NPY)", np_buffer.getvalue(), "trace.npy", "application/octet-stream")
         
-        # Кнопка скачивания SEG-Y (используем уже созданный буфер)
         if sgy_buffer is not None:
-            sgy_buffer.seek(0) # Сбрасываем курсор в начало для корректного скачивания
+            sgy_buffer.seek(0)
             st.download_button(
                 label="Скачать все трассы SEG-Y",
                 data=sgy_buffer.getvalue(),
