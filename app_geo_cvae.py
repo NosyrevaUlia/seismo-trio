@@ -13,13 +13,8 @@ from branca.element import MacroElement, Element
 from jinja2 import Template
 import plotly.graph_objects as go
 
-# ==========================================
-# 1. НЕЙРОСЕТЕВАЯ МОДЕЛЬ (CVAE) — ЗАГРУЗКА ВЕСОВ
-# ==========================================
-# PyTorch импортируется только при открытии модуля ГИС, чтобы стартовая страница открывалась быстро.
 WEIGHTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cvae_weights.pt")
-CVAE_POINTS = 200  # число отсчетов на выходе декодера
-
+CVAE_POINTS = 200
 
 class _Decoder:
     def __init__(self, seq, input_dim):
@@ -31,7 +26,6 @@ class _Decoder:
         with torch.no_grad():
             out = self.seq(torch.as_tensor(z, dtype=torch.float32))
         return out.view(-1, 2, self.input_dim).numpy()
-
 
 @st.cache_resource(show_spinner=False)
 def load_cvae(weights_path=WEIGHTS_PATH):
@@ -55,10 +49,6 @@ def load_cvae(weights_path=WEIGHTS_PATH):
     except Exception:
         return None, None
 
-
-# ==========================================
-# 2. МЕТОДЫ ГИС, СЛОВАРЬ СИНОНИМОВ
-# ==========================================
 CURVE_SYNONYMS = {
     'GK': ['GK', 'ГК', 'GR', 'GAMMA', 'CGR', 'GAM', 'GR_ED'],
     'PS': ['PS', 'ПС', 'SP', 'SPC', 'CPS', 'SP_ED'],
@@ -72,7 +62,6 @@ CURVE_SYNONYMS = {
     'AK': ['AK', 'АК', 'DT', 'DTP', 'DTC', 'AC', 'SONIC'],
 }
 
-# русское обозначение, цвет кривой по умолчанию, логарифмическая шкала по умолчанию
 METHOD_INFO = {
     'GK': ('ГК', '#15803D', False),
     'PS': ('ПС', '#1D4ED8', False),
@@ -92,10 +81,9 @@ STEP_OPTIONS = [0.1, 0.2, 0.4]
 ALT_KEYS = ['RKB', 'KB', 'EKB', 'ALT', 'ALTITUDE', 'ELEV', 'EDF', 'EGL', 'GL']
 TOPS_COLS = ["Скважина", "Пласт", "Кровля, м", "Подошва, м", "Насыщение"]
 SATURATIONS = ["вода", "нефть", "газ"]
-IDW_POWER = 2.0           # классический вес IDW: w = 1 / d^2
-IDW_COPY_RADIUS = 10.0    # ближе этого расстояния (м) значения копируются с опорной скважины
-SIGMA_LATENT = 0.8        # разброс входа нейросети: фиксирован, пользователю не показывается
-# длина сглаживания случайной составляющей, м: кривые не должны быть «зубчатыми»
+IDW_POWER = 2.0
+IDW_COPY_RADIUS = 10.0
+SIGMA_LATENT = 0.8
 SMOOTH_GK_M = 0.4
 SMOOTH_PS_M = 1.0
 SMOOTH_OTHER_M = 0.5
@@ -107,18 +95,14 @@ WELL_COLORS = ['#1E293B', '#2563EB', '#059669', '#D97706', '#7C3AED', '#DB2777',
 SYNTH_COLORS = ['#DC2626', '#EA580C', '#D97706', '#059669', '#0D9488', '#0284C7', '#2563EB', '#4F46E5',
                 '#7C3AED', '#9333EA', '#C026D3', '#DB2777', '#E11D48', '#854D0E', '#4D7C0F']
 
-
 def method_label(m):
     return METHOD_INFO.get(m, (m, '#334155', False))[0]
-
 
 def method_color(m):
     return METHOD_INFO.get(m, (m, '#334155', False))[1]
 
-
 def method_log(m):
     return METHOD_INFO.get(m, (m, '#334155', False))[2]
-
 
 def standardize_curve_name(raw_name):
     clean = raw_name.strip().upper()
@@ -130,14 +114,9 @@ def standardize_curve_name(raw_name):
                 return std_name
     return clean
 
-
 def fmt_num(v, digits=1):
     return f"{v:,.{digits}f}".replace(",", " ").replace(".", ",")
 
-
-# ==========================================
-# 3. ЧТЕНИЕ LAS И ПЕРЕНОС НА СЕТКУ ГЛУБИН
-# ==========================================
 def _to_float(raw):
     try:
         v = float(str(raw).strip().replace(',', '.'))
@@ -145,10 +124,7 @@ def _to_float(raw):
     except Exception:
         return None
 
-
 def _header_number(las, keys):
-    # В LAS 1.2 lasio кладет значение в поле описания (так устроен формат 1.2),
-    # поэтому проверяем оба поля.
     for key in keys:
         if key in las.well:
             item = las.well[key]
@@ -157,7 +133,6 @@ def _header_number(las, keys):
                 if v is not None:
                     return v
     return None
-
 
 def _header_text(las, key):
     if key not in las.well:
@@ -169,7 +144,6 @@ def _header_text(las, key):
             return s
     return ""
 
-
 def clean_curve(values, null_val, std_name):
     c = np.array(values, dtype=float)
     bad = ~np.isfinite(c)
@@ -180,7 +154,6 @@ def clean_curve(values, null_val, std_name):
         bad |= c < 0.0
     c[bad] = np.nan
     return c
-
 
 @st.cache_data(show_spinner=False)
 def parse_las_bytes(file_name, raw_bytes):
@@ -204,7 +177,6 @@ def parse_las_bytes(file_name, raw_bytes):
 
     null_val = _header_number(las, ['NULL'])
 
-    # альтитуда: стол ротора (RKB, KB...), при отсутствии — уровень земли (GL)
     alt, alt_key = None, None
     for key in ALT_KEYS:
         v = _header_number(las, [key])
@@ -240,10 +212,7 @@ def parse_las_bytes(file_name, raw_bytes):
         'units': {std: units.get(raw, "") for std, raw in curve_map.items()},
     }
 
-
 def resample_to_grid(depth_src, values, grid, src_step, max_gap):
-    """Линейная интерполяция по фактическим глубинам. Пропуски длиннее max_gap
-    и глубины за пределами записи остаются пустыми (NaN)."""
     mask = np.isfinite(values) & np.isfinite(depth_src)
     d, c = depth_src[mask], values[mask]
     if len(d) < 2:
@@ -256,9 +225,7 @@ def resample_to_grid(depth_src, values, grid, src_step, max_gap):
         out[(grid > d[i]) & (grid < d[i + 1])] = np.nan
     return out
 
-
 def nan_runs(grid, arr):
-    """Интервалы глубин, где в массиве нет значений."""
     isnan = ~np.isfinite(arr)
     runs, start = [], None
     for j, flag in enumerate(isnan):
@@ -271,13 +238,11 @@ def nan_runs(grid, arr):
         runs.append((grid[start], grid[-1]))
     return runs
 
-
 def runs_to_text(runs, limit=4):
     parts = [f"{a:.1f}–{b:.1f}" if b > a else f"{a:.1f}" for a, b in runs[:limit]]
     if len(runs) > limit:
         parts.append(f"и еще {len(runs) - limit}")
     return ", ".join(parts)
-
 
 def build_reference(wells, depth_axis, max_gap, max_gap_ak):
     methods = sorted({m for w in wells for m in w['curve_map']})
@@ -317,7 +282,6 @@ def build_reference(wells, depth_axis, max_gap, max_gap_ak):
     ref['r_gk'] = correlation_with_gk(ref)
     return ref
 
-
 def correlation_with_gk(ref):
     r = {}
     if 'GK' not in ref['curves']:
@@ -339,16 +303,11 @@ def correlation_with_gk(ref):
                 r[m] = float(np.clip(np.corrcoef(a, b)[0, 1], -0.95, 0.95))
     return r
 
-
-# ==========================================
-# 3а. ОТБИВКИ ПЛАСТОВ
-# ==========================================
 def _norm_name(s):
     s = str(s).strip()
-    if re.fullmatch(r"\d+\.0+", s):  # 9.0 -> 9 (номера скважин из Excel)
+    if re.fullmatch(r"\d+\.0+", s):
         s = s.split(".")[0]
     return s.lower()
-
 
 def _norm_sat(s):
     s = str(s).strip().lower()
@@ -358,14 +317,11 @@ def _norm_sat(s):
         return "газ"
     return "вода"
 
-
 def empty_tops():
     return pd.DataFrame({c: pd.Series(dtype='float' if c in ("Кровля, м", "Подошва, м") else 'object')
                          for c in TOPS_COLS})
 
-
 def parse_tops_table(file_name, raw):
-    """Таблица отбивок из CSV или Excel: скважина, пласт, кровля, подошва, (насыщение)."""
     if file_name.lower().endswith(('.xlsx', '.xls')):
         df = pd.read_excel(io.BytesIO(raw))
     else:
@@ -399,10 +355,7 @@ def parse_tops_table(file_name, raw):
     })
     return out.dropna(subset=["Кровля, м", "Подошва, м"]).reset_index(drop=True)
 
-
 def match_tops(tops_df, wells):
-    """{индекс скважины: {пласт: (кровля, подошва, насыщение)}} по глубинам по стволу;
-    список названий скважин из таблицы, которых нет среди загруженных."""
     keys = {}
     for k, w in enumerate(wells):
         for name in (w['name'], w['well_name'], w['stem'], w['file']):
@@ -422,19 +375,14 @@ def match_tops(tops_df, wells):
             result.setdefault(k, {})[str(row["Пласт"]).strip()] = (top, bot, _norm_sat(row.get("Насыщение", "вода")))
     return result, sorted(unknown)
 
-
 def layers_in_order(tops_map, wells_shift):
-    """Пласты, отсортированные по средней глубине кровли."""
     acc = {}
     for k, layers in tops_map.items():
         for name, (top, _, _) in layers.items():
             acc.setdefault(name, []).append(top - wells_shift[k])
     return sorted(acc, key=lambda n: np.mean(acc[n]))
 
-
 def build_zones(tops_map, selected, wells_shift):
-    """Зоны расчета: выбранные пласты и интервалы между соседними выбранными пластами.
-    bounds: {индекс скважины: (кровля, подошва)} в рабочей системе глубин."""
     zones = []
     for i, name in enumerate(selected):
         bounds = {k: (lay[name][0] - wells_shift[k], lay[name][1] - wells_shift[k])
@@ -450,29 +398,20 @@ def build_zones(tops_map, selected, wells_shift):
                 zones.append({'name': f"{name} – {nxt}", 'kind': 'between', 'bounds': between})
     return [z for z in zones if z['bounds']]
 
-
 def zone_bounds_at(raw_w, zone):
-    """Кровля и подошва зоны в проектной точке: IDW по скважинам, где зона есть."""
     ks = list(zone['bounds'])
     w = raw_w[ks]
     tops = np.array([zone['bounds'][k][0] for k in ks])
     bots = np.array([zone['bounds'][k][1] for k in ks])
     return float((w * tops).sum() / w.sum()), float((w * bots).sum() / w.sum())
 
-
-# ==========================================
-# 4. ГЕНЕРАЦИЯ: IDW-ТРЕНД + СЛУЧАЙНАЯ СОСТАВЛЯЮЩАЯ
-# ==========================================
 def nearest_copy_index(wells, tx, ty):
-    """Индекс опорной скважины, если точка ближе IDW_COPY_RADIUS к ее устью, иначе None."""
     d = np.array([np.hypot(w['x'] - tx, w['y'] - ty) for w in wells], dtype=float)
     k = int(np.argmin(d))
     return k if d[k] < IDW_COPY_RADIUS else None
 
 
 def idw_raw_weights(wells, tx, ty):
-    """Классический IDW: w = 1 / d^2. Если точка ближе IDW_COPY_RADIUS к опорной скважине,
-    вес равен 1 только у нее (значения копируются), у остальных — пренебрежимо мал."""
     k = nearest_copy_index(wells, tx, ty)
     if k is not None:
         w = np.full(len(wells), 1e-9)
@@ -481,17 +420,13 @@ def idw_raw_weights(wells, tx, ty):
     d = np.array([np.hypot(w['x'] - tx, w['y'] - ty) for w in wells], dtype=float)
     return d ** (-IDW_POWER)
 
-
 def _smooth_len(arr, length_m, step):
-    """Гауссово сглаживание с длиной в метрах (не зависит от шага по глубине)."""
     s = length_m / max(step, 1e-6)
     if s < 0.5 or len(arr) < 3:
         return arr
     return gaussian_filter1d(arr, sigma=s, mode='nearest')
 
-
 def _smooth_nan(arr, length_m, step):
-    """Сглаживание с учетом пропусков: NaN остаются на своих местах."""
     s = length_m / max(step, 1e-6)
     ok = np.isfinite(arr)
     if s < 0.5 or ok.sum() < 3:
@@ -502,14 +437,11 @@ def _smooth_nan(arr, length_m, step):
         out = np.where(den > 1e-6, num / den, np.nan)
     return np.where(ok, out, np.nan)
 
-
 def _unit_std(a):
     s = float(np.std(a))
     return a / s if s > 1e-9 else a
 
-
 def _noise_patterns(rng, params, n):
-    """Форма изменчивости ГК и ПС от нейросети, растянутая на n отсчетов и сглаженная по длине."""
     net, meta, step = params['net'], params['meta'], params.get('step', 0.1)
     if net is not None:
         z_sample = rng.normal(0.0, params['sigma'], size=(1, 4))
@@ -529,7 +461,6 @@ def _noise_patterns(rng, params, n):
     ps = _smooth_len(ps, SMOOTH_PS_M, step)
     return gk, ps
 
-
 def _method_noise(m, n, cvae_pattern, ps_noise, s_m, alpha, seed, ref, params):
     step = params.get('step', 0.1)
     if m == 'PS':
@@ -542,9 +473,7 @@ def _method_noise(m, n, cvae_pattern, ps_noise, s_m, alpha, seed, ref, params):
         eps = r * cvae_pattern + np.sqrt(1.0 - r * r) * eps
     return eps * (s_m * alpha * 0.25)
 
-
 def _weighted_trend(rows, wts):
-    """IDW-среднее по строкам с учетом пропусков: на каждой глубине — только скважины с замером."""
     mat = np.vstack(rows)
     w_m = np.asarray(wts, dtype=float)[:, None]
     finite = np.isfinite(mat)
@@ -553,20 +482,17 @@ def _weighted_trend(rows, wts):
     with np.errstate(invalid='ignore', divide='ignore'):
         return np.where(den > 0, num / np.where(den > 0, den, 1.0), np.nan)
 
-
 def _point_common(pt, wells, params):
     raw_w = idw_raw_weights(wells, pt['x'], pt['y'])
     weights = raw_w / raw_w.sum()
     copy_k = nearest_copy_index(wells, pt['x'], pt['y'])
     if copy_k is not None:
-        alpha = 0.0   # точка почти совпадает с опорной скважиной: значения копируются без случайной составляющей
+        alpha = 0.0
     else:
         alpha = params['influence'] * np.clip(1.2 * (1.0 - weights.max()), 0.2, 1.0)
     return raw_w, weights, alpha, copy_k
 
-
 def _finalize(m, values, ref, clip=True):
-    """Значения не выходят за диапазон опорных скважин (с небольшим запасом) и не бывают отрицательными там, где это невозможно."""
     out = values
     lo, hi = ref['lo'].get(m), ref['hi'].get(m)
     if lo is not None and clip:
@@ -575,11 +501,7 @@ def _finalize(m, values, ref, clip=True):
         out = np.where(np.isfinite(out), np.maximum(out, 0.0), out)
     return out
 
-
 def synthesize_layers(points, wells, ref, zones, depth_axis, params, seed_offset=0):
-    """Расчет по пласту: кровля и подошва каждой зоны в точке считаются IDW, внутри зоны значения
-    интерполируются по одинаковому относительному положению (кровля — 0, подошва — 1).
-    Глубины — абсолютные отметки (ниже уровня моря)."""
     base_seed = int(params['seed']) + int(seed_offset)
     max_gap, max_gap_ak = ref['gap_limits']
     step = params.get('step', 0.1)
@@ -623,20 +545,13 @@ def synthesize_layers(points, wells, ref, zones, depth_axis, params, seed_offset
         })
     return result
 
-
-# ==========================================
-# 5. ЭКСПОРТ LAS И ПРОЕКТ
-# ==========================================
 def make_las_text(gw, depth_axis, units, methods=None):
-    """depth_axis — абсолютные отметки (глубина ниже уровня моря). В файл пишется та же шкала:
-    альтитуда синтетической скважины не вводится и не рассчитывается."""
     names = [c for c in gw['curves'] if methods is None or c in methods]
     sl = slice(None)
     finite = np.zeros(len(depth_axis), dtype=bool)
     for c in names:
         finite |= np.isfinite(gw['curves'][c])
     if finite.any():
-        # отрезаем пустые края выше и ниже пластов
         idx = np.where(finite)[0]
         sl = slice(idx[0], idx[-1] + 1)
     md = np.round(depth_axis[sl], 4)
@@ -666,7 +581,6 @@ def make_las_text(gw, depth_axis, units, methods=None):
     las.write(buf, version=2.0)
     return buf.getvalue()
 
-
 def tops_table_for(generated):
     rows = []
     for g in generated:
@@ -676,13 +590,10 @@ def tops_table_for(generated):
                          "Мощность, м": round(t['bot'] - t['top'], 2)})
     return pd.DataFrame(rows)
 
-
 def las_file_name(gw):
     return f"{gw['id']}_X{int(gw['x'])}_Y{int(gw['y'])}.las"
 
-
 SETTING_KEYS = ['geo_step', 'geo_infl', 'geo_seed', 'geo_gap', 'geo_gap_ak', 'geo_corr', 'geo_layers', 'geo_margin']
-
 
 def build_project_zip(sources, overrides, points, tops_df=None):
     meta = {
@@ -699,7 +610,6 @@ def build_project_zip(sources, overrides, points, tops_df=None):
             zf.writestr(f"las/{name}", data)
     return buf.getvalue()
 
-
 def read_project_zip(raw):
     with zipfile.ZipFile(io.BytesIO(raw)) as zf:
         meta = json.loads(zf.read("project.json").decode("utf-8"))
@@ -707,10 +617,6 @@ def read_project_zip(raw):
                  if n.startswith("las/") and n.lower().endswith(".las")]
     return meta, files
 
-
-# ==========================================
-# 6. ПЛАНШЕТЫ (PLOTLY)
-# ==========================================
 def _axis_def(m, color, units, is_log, rng, overlay=None, domain=None, side='top', grid=True):
     unit = units.get(m, "")
     ax = dict(
@@ -733,12 +639,9 @@ def _axis_def(m, color, units, is_log, rng, overlay=None, domain=None, side='top
             ax['range'] = [lo, hi]
     return ax
 
-
 LAYER_COLOR = '#F59E0B'
 
-
 def _layer_shapes(tops, x0=0.0, x1=1.0, label=True):
-    """Полоса пласта и линии кровли и подошвы в пределах колонки [x0, x1] (доли ширины рисунка)."""
     shapes, notes = [], []
     for t in tops or []:
         if t['kind'] != 'layer':
@@ -753,7 +656,6 @@ def _layer_shapes(tops, x0=0.0, x1=1.0, label=True):
                               xref='paper', yref='y', xanchor='left', yanchor='bottom', showarrow=False,
                               font=dict(size=11, color='#B45309'), bgcolor='rgba(255,255,255,0.8)'))
     return shapes, notes
-
 
 def _finish_layout(fig, layout, top_margin=70, y_title='Глубина, м', shapes=None, notes=None):
     layout['yaxis'] = dict(autorange='reversed', title=dict(text=y_title), showgrid=True,
@@ -771,7 +673,6 @@ def _finish_layout(fig, layout, top_margin=70, y_title='Глубина, м', sha
         dragmode='zoom',
     )
     return fig
-
 
 def build_planchette(depth, tracks, wells, ref, synth, synth_id, show_ref=True, compare=None,
                      y_title='Глубина, м', tops=None):
@@ -831,10 +732,7 @@ def build_planchette(depth, tracks, wells, ref, synth, synth_id, show_ref=True, 
     shapes, notes = _layer_shapes(tops)
     return _finish_layout(fig, layout, y_title=y_title, shapes=shapes, notes=notes)
 
-
 def build_correlation(depth, columns, m1, m2, c1, c2, log1, log2, units, y_title='Глубина, м'):
-    """Схема корреляции: скважины рядом на одной шкале глубин; одноименные кровли и подошвы
-    пластов соседних скважин соединены линиями."""
     n = len(columns)
     gap = 0.02 if n > 1 else 0.0
     width = (1.0 - gap * (n - 1)) / n
@@ -882,10 +780,6 @@ def build_correlation(depth, columns, m1, m2, c1, c2, log1, log2, units, y_title
                                            line=dict(color=LAYER_COLOR, width=1.4, dash='dot')))
     return _finish_layout(fig, layout, top_margin=110, y_title=y_title, shapes=shapes, notes=notes)
 
-
-# ==========================================
-# 7. КАРТА: СЕТКА КООРДИНАТ И СТИЛИ
-# ==========================================
 class Graticule(MacroElement):
     """Сетка координат с подписями у краев карты; шаг меняется вместе с масштабом."""
     _template = Template(r"""
@@ -935,7 +829,6 @@ class Graticule(MacroElement):
         self._name = 'Graticule'
         self.unit, self.x0, self.y0 = float(unit), float(x0), float(y0)
 
-
 MAP_CSS = """
 <style>
 .leaflet-container {background: #FAFAFA !important; cursor: crosshair;}
@@ -962,10 +855,6 @@ MAP_CSS = """
 </style>
 """
 
-
-# ==========================================
-# 8. СПРАВКА
-# ==========================================
 HELP_MD = """
 #### Как пользоваться
 1. **Загрузите LAS-файлы** опорных скважин (не меньше двух). Координаты устья берутся из шапки файла (X, Y), в том числе из LAS 1.2.
@@ -1032,10 +921,6 @@ HELP_MD = """
 - Выделите область мышью, чтобы увеличить ее; двойной щелчок возвращает исходный масштаб. При наведении видны значения на этой глубине.
 """
 
-
-# ==========================================
-# 9. ИНТЕРФЕЙС
-# ==========================================
 class _MemFile:
     """Файл из памяти (из проекта или с диска) в том же виде, что и загруженный."""
 
@@ -1045,7 +930,6 @@ class _MemFile:
 
     def getvalue(self):
         return self._b
-
 
 CSS = """
 <style>
@@ -1068,13 +952,11 @@ CSS = """
 </style>
 """
 
-
 def _nice_step(span, target=6):
     for s in [10, 25, 50, 100, 250, 500, 1000, 2000, 2500, 5000, 10000, 20000, 50000, 100000]:
         if span / s <= target:
             return float(s)
     return float(10 ** np.ceil(np.log10(span / target)))
-
 
 def _free_name(points, prefix):
     names = {p['id'] for p in points}
@@ -1083,31 +965,25 @@ def _free_name(points, prefix):
         n += 1
     return f"{prefix}_{n}", n
 
-
 def _make_point(x, y, name, n):
     return {'id': name, 'x': float(round(x, 1)), 'y': float(round(y, 1)), 'active': True,
             'color': SYNTH_COLORS[(n - 1) % len(SYNTH_COLORS)]}
-
 
 def _set_points(points):
     st.session_state.points_list = points
     st.session_state.points_base = [dict(p) for p in points]
     st.session_state.points_ver += 1
 
-
 def _commit_points(points):
-    """Изменение точек с возможностью отмены."""
     st.session_state.history.append([dict(p) for p in st.session_state.points_list])
     st.session_state.history = st.session_state.history[-30:]
     _set_points(points)
-
 
 def _badges(items):
     return "".join(
         f'<span class="geo-badge"><span class="geo-dot" style="background:{c};"></span>'
         f'<strong>{name}</strong>:&nbsp;<span style="color:#2563EB; font-weight:600;">{val:.1%}</span></span>'
         for name, c, val in items)
-
 
 def _init_state():
     defaults = {
@@ -1128,13 +1004,11 @@ def _init_state():
         st.session_state.show_labels = False
         st.session_state.labels_off_pending = False
 
-
 def _select(kind, obj_id):
     st.session_state.selected = {'type': kind, 'id': obj_id}
     st.session_state.move_mode = False
     if kind == 'point':
         st.session_state.planchette_sel = obj_id
-
 
 def _sanitize(key, options, multi=False):
     """Убирает из состояния виджета значения, которых больше нет среди вариантов."""
@@ -1143,14 +1017,11 @@ def _sanitize(key, options, multi=False):
     val = st.session_state[key]
     bad = any(v not in options for v in (val or [])) if multi else val not in options
     if bad:
-        del st.session_state[key]  # виджет создастся заново со значением по умолчанию
-
+        del st.session_state[key]
 
 EDITOR_FIELDS = {"Активна": "active", "Скважина": "id", "X, м": "x", "Y, м": "y"}
 
-
 def _apply_points_editor():
-    """Применяет правки из таблицы точек до отрисовки карты, чтобы карта не отставала на один шаг."""
     edits = st.session_state.get(f"pts_editor_{st.session_state.points_ver}")
     if not edits or not edits.get("edited_rows"):
         return
@@ -1176,9 +1047,7 @@ def _apply_points_editor():
         seen.add(p['id'])
     st.session_state.points_list = new
 
-
 def run_geo_app():
-    # карта нужна только в модуле ГИС: импорт здесь ускоряет открытие стартовой страницы
     import folium
     from streamlit_folium import st_folium
 
@@ -1200,9 +1069,6 @@ def run_geo_app():
         unsafe_allow_html=True
     )
 
-    # ------------------------------------------
-    # САЙДБАР: ОПОРНЫЕ СКВАЖИНЫ И ПРОЕКТ
-    # ------------------------------------------
     st.sidebar.header("1. Опорные скважины")
     uploaded_files = st.sidebar.file_uploader(
         "Загрузите файлы LAS (от 2 файлов)", type=['las'], accept_multiple_files=True,
@@ -1232,7 +1098,7 @@ def run_geo_app():
                     if k in SETTING_KEYS and v is not None:
                         st.session_state['geo_margin_init' if k == 'geo_margin' else k] = v
                 st.session_state.skip_defaults_once = True
-                st.session_state.proj_ver += 1  # очищает поле загрузки, чтобы проект не открывался повторно
+                st.session_state.proj_ver += 1
                 st.rerun()
             except Exception as exc:
                 st.error(f"Не удалось открыть проект: {exc}")
@@ -1266,7 +1132,6 @@ def run_geo_app():
             info['raw'] = f.getvalue()
             wells_data.append(info)
 
-        # отображаемое имя: имя скважины из шапки, при совпадении — имя файла
         names = [w['well_name'] for w in wells_data]
         for w in wells_data:
             w['name'] = w['well_name'] if names.count(w['well_name']) == 1 else w['stem']
@@ -1314,7 +1179,7 @@ def run_geo_app():
                     "X, м": st.column_config.NumberColumn(format="%.1f"),
                     "Y, м": st.column_config.NumberColumn(format="%.1f"),
                     "Альтитуда, м": st.column_config.NumberColumn(
-                        format="%.1f", help="Альтитуда стола ротора (RKB, KB) из шапки LAS. Пусто — нет данных."),
+                        format="%.1f", help="Альтитуда стола ротора (RKB, KB) из шапки LAS. Пусто - нет данных."),
                 })
         for w, (_, row) in zip(wells_data, edited_ref.iterrows()):
             prev = overrides[w['file']]
@@ -1336,7 +1201,6 @@ def run_geo_app():
                 summary_rows.append({"Скважина": w['name'], "Шаг, м": round(w['step'], 3), "Методы": mapped_str})
             st.dataframe(pd.DataFrame(summary_rows), hide_index=True, use_container_width=True)
 
-        # отбивки пластов
         if (st.session_state.tops_df is None and not st.session_state.tops_autoloaded
                 and os.environ.get("GEO_AUTOLOAD_DIR")):
             st.session_state.tops_autoloaded = True
@@ -1351,7 +1215,7 @@ def run_geo_app():
                     break
         tops_base = st.session_state.tops_df if st.session_state.tops_df is not None else empty_tops()
         with st.sidebar.expander(f"Отбивки пластов ({len(tops_base)} строк)", expanded=False):
-            st.caption("Скважина, пласт, кровля и подошва — глубины по стволу, как в LAS. Таблица нужна для расчета: "
+            st.caption("Скважина, пласт, кровля и подошва - глубины по стволу, как в LAS. Таблица нужна для расчета: "
                        "по ней определяются пласты. Колонка «Насыщение» будет учитываться в расчете насыщенности (готовится).")
             tops_file = st.file_uploader("Загрузить таблицу (CSV или Excel)", type=['csv', 'txt', 'xlsx', 'xls'],
                                          key=f"tops_up_{st.session_state.tops_ver}")
@@ -1401,13 +1265,9 @@ def run_geo_app():
         st.warning("Включите хотя бы одну опорную скважину в таблице «Опорные скважины».")
         st.stop()
 
-    # ------------------------------------------
-    # САЙДБАР: ИНТЕРВАЛ, ШАГ, ИЗМЕНЧИВОСТЬ
-    # ------------------------------------------
     st.sidebar.markdown("---")
     st.sidebar.header("2. Пласт и глубины")
 
-    # расчет и графики всегда в абсолютных отметках: альтитуда нужна у каждой опорной скважины
     no_alt = [w['name'] for w in active_wells if w.get('alt') is None]
     if no_alt:
         st.sidebar.error(f"Альтитуда не задана: {', '.join(no_alt)}. Введите ее в таблице «Опорные скважины» "
@@ -1446,7 +1306,7 @@ def run_geo_app():
         st.sidebar.error("Выберите хотя бы один пласт.")
         st.stop()
     counts = {n: sum(1 for lay in tops_map.values() if n in lay) for n in sel_layers}
-    st.sidebar.caption("Скважин с отбивками: " + ", ".join(f"{n} — {c}" for n, c in counts.items()))
+    st.sidebar.caption("Скважин с отбивками: " + ", ".join(f"{n} - {c}" for n, c in counts.items()))
     margin = st.sidebar.number_input("Показывать выше и ниже пласта, м", min_value=0.0, max_value=200.0,
                                      value=float(st.session_state.get('geo_margin_init', 5.0)),
                                      step=1.0, key='geo_margin')
@@ -1473,23 +1333,19 @@ def run_geo_app():
     st.sidebar.header("3. Изменчивость кривых")
     cvae_influence = st.sidebar.slider(
         "Степень вариативности", 0.0, 1.0, step=0.05, key='geo_infl',
-        help="Насколько сильно к интерполированной кривой добавляются случайные колебания. 0 — чистая интерполяция.")
-    # номер варианта назначается автоматически, сохраняется в проекте и в разделе ~Other каждого LAS
+        help="Насколько сильно к интерполированной кривой добавляются случайные колебания. 0 – чистая интерполяция.")
     base_seed = int(st.session_state.get('geo_seed', 101))
     sigma_val = SIGMA_LATENT
     with st.sidebar.expander("Дополнительно", expanded=False):
         max_gap = st.number_input(
             "Заполнять пропуски до, м", min_value=0.0, max_value=20.0, step=0.1, key='geo_gap',
             help="Более длинные пропуски не заполняются: на этих глубинах скважина не участвует в расчете.")
-        max_gap_ak = st.number_input("Для АК — до, м", min_value=0.0, max_value=50.0, step=0.5, key='geo_gap_ak')
+        max_gap_ak = st.number_input("Для АК – до, м", min_value=0.0, max_value=50.0, step=0.5, key='geo_gap_ak')
         correlated = st.toggle(
             "Согласовывать колебания с ГК", key='geo_corr',
             help="Колебания остальных методов строятся по колебаниям ГК с тем же коэффициентом корреляции, "
                  "что и в опорных скважинах, чтобы кривые не противоречили друг другу.")
 
-    # ------------------------------------------
-    # ОПОРНЫЕ ДАННЫЕ НА СЕТКЕ, МОДЕЛЬ
-    # ------------------------------------------
     ref = build_reference(active_wells, depth_axis, max_gap, max_gap_ak)
     all_available_methods = ref['methods']
     if st.session_state.get("cvae_ready"):
@@ -1514,7 +1370,6 @@ def run_geo_app():
         raw_w = idw_raw_weights(active_wells, px, py)
         return [(z['name'], z['kind']) + zone_bounds_at(raw_w, z) for z in zones]
 
-    # выбранный объект должен существовать
     sel = st.session_state.selected
     if sel:
         exists = (any(p['id'] == sel['id'] for p in st.session_state.points_list) if sel['type'] == 'point'
@@ -1523,7 +1378,6 @@ def run_geo_app():
             st.session_state.selected = None
             st.session_state.move_mode = False
 
-    # координаты карты: плоская система, единица карты = map_unit метров
     all_xs = [w['x'] for w in wells_data]
     all_ys = [w['y'] for w in wells_data]
     min_x, max_x = float(min(all_xs)), float(max(all_xs))
@@ -1553,16 +1407,13 @@ def run_geo_app():
         "Карта и расстановка точек", "Каротажный планшет", "Сводка и экспорт LAS", "Справка"
     ])
 
-    # ------------------------------------------
-    # ВКЛАДКА 1: КАРТА
-    # ------------------------------------------
     with tab_map:
         _apply_points_editor()
         points = st.session_state.points_list
         t1, t2, t3, t4, t5 = st.columns([2.4, 1.25, 1.0, 1.15, 1.25])
         with t1:
             st.caption("Щелчок по пустому месту ставит скважину, щелчок по точке или опорной скважине выбирает ее. "
-                       "Перемещение карты — зажатая левая кнопка, масштаб — колесико.")
+                       "Перемещение карты – зажатая левая кнопка, масштаб – колесико.")
         with t2:
             click_mode = st.toggle("Добавлять точку по щелчку", key="click_mode",
                                    help="Выключите, чтобы случайные щелчки по карте не добавляли точки.")
@@ -1586,10 +1437,8 @@ def run_geo_app():
 
         col_map, col_card = st.columns([3.2, 1.3])
 
-        # базовая карта: сетка и опорные скважины (не перерисовывается при изменении точек)
         pad = span * 0.25
         m = folium.Map(crs='Simple', tiles=None, attribution_control=False, zoom_control=True)
-        # для плоской системы координат folium не передает пределы масштаба, задаем их напрямую
         m.options.update({'minZoom': -4, 'maxZoom': 8, 'zoomSnap': 0.25, 'zoomDelta': 0.5})
         m.get_root().header.add_child(Element(MAP_CSS))
         m.fit_bounds([m_to_map(min_x - pad, min_y - pad), m_to_map(max_x + pad, max_y + pad)])
@@ -1610,7 +1459,6 @@ def run_geo_app():
                                     fill_color="#E2E8F0", fill_opacity=0.6,
                                     tooltip=f"{w['name']} (исключена из расчета)").add_to(m)
 
-        # слой точек и выделения: при изменениях карта не перерисовывается и не сбрасывает масштаб
         layer = folium.FeatureGroup(name="Синтетические скважины")
         sel_point = next((p for p in points if sel and sel['type'] == 'point' and p['id'] == sel['id']), None)
         sel_well = next((w for w in wells_data if sel and sel['type'] == 'well' and w['file'] == sel['id']), None)
@@ -1650,7 +1498,6 @@ def run_geo_app():
                                 feature_group_to_add=layer,
                                 returned_objects=["last_clicked", "last_object_clicked", "last_object_clicked_count"])
 
-        # обработка щелчков
         map_out = map_out or {}
         obj, obj_cnt, clk = map_out.get("last_object_clicked"), map_out.get("last_object_clicked_count"), \
             map_out.get("last_clicked")
@@ -1704,7 +1551,6 @@ def run_geo_app():
                 st.session_state.selected = None
                 st.rerun()
 
-        # карточка выбранного объекта
         with col_card:
             if sel_point is not None:
                 p = sel_point
@@ -1802,7 +1648,6 @@ def run_geo_app():
                            "В ней можно изменить название и координаты, удалить точку или переместить ее.")
                 st.caption("Линии от выбранной точки к опорным скважинам показывают веса IDW.")
 
-        # управление точками
         st.markdown("")
         c1, c2, c3 = st.columns([1.3, 1.0, 1.0])
         with c1:
@@ -1911,15 +1756,9 @@ def run_geo_app():
                     _commit_points([p for p in new_list if p['id'] not in to_delete])
                     st.rerun()
 
-    # ------------------------------------------
-    # РАСЧЕТ СИНТЕТИКИ
-    # ------------------------------------------
     active_points = [p for p in st.session_state.points_list if p.get('active', True)]
     generated_wells = run_synth(active_points)
 
-    # ------------------------------------------
-    # ВКЛАДКА 2: КАРОТАЖНЫЙ ПЛАНШЕТ
-    # ------------------------------------------
     with tab_logs:
         if not generated_wells:
             st.info("Поставьте хотя бы одну синтетическую скважину на вкладке «Карта и расстановка точек».")
@@ -1932,10 +1771,10 @@ def run_geo_app():
             if ref['gaps'] or ref['uncovered']:
                 msg = []
                 if ref['gaps']:
-                    msg.append(f"в {len({g['Скважина'] for g in ref['gaps']})} скв. есть интервалы без данных — "
+                    msg.append(f"в {len({g['Скважина'] for g in ref['gaps']})} скв. есть интервалы без данных – "
                                "на этих глубинах синтетика считается по остальным скважинам")
                 if ref['uncovered']:
-                    msg.append("по некоторым методам данных нет ни в одной скважине — там синтетика не строится")
+                    msg.append("по некоторым методам данных нет ни в одной скважине – там синтетика не строится")
                 with st.expander("Внимание: " + "; ".join(msg) + ".", expanded=False):
                     if ref['gaps']:
                         st.dataframe(pd.DataFrame(ref['gaps']), hide_index=True, use_container_width=True)
@@ -1983,7 +1822,7 @@ def run_geo_app():
                             others = [None] + [o for o in all_available_methods if o != mm]
                             _sanitize(f"trk2_{mm}", others)
                             m2 = cols[1].selectbox("Второй метод", others, key=f"trk2_{mm}",
-                                                   format_func=lambda o: "—" if o is None else method_label(o),
+                                                   format_func=lambda o: "–" if o is None else method_label(o),
                                                    label_visibility="collapsed")
                             c1v = cols[2].color_picker("Цвет", method_color(mm), key=f"trkc_{mm}",
                                                        label_visibility="collapsed")
@@ -2000,7 +1839,7 @@ def run_geo_app():
                             tracks.append({'m1': mm, 'm2': m2, 'c1': c1v, 'c2': c2v, 'log': is_log,
                                            'log2': bool(m2) and method_log(m2), 'range': (lo, hi)})
                         st.caption("Пределы шкалы применяются к первому методу трека. Второй метод рисуется пунктиром "
-                                   "со своей шкалой внизу трека (для сопротивлений — логарифмической).")
+                                   "со своей шкалой внизу трека (для сопротивлений – логарифмической).")
 
                     compare = [{'id': i, 'color': gen_by_id[i]['color'], 'curves': gen_by_id[i]['curves']}
                                for i in compare_ids]
@@ -2009,8 +1848,8 @@ def run_geo_app():
                     st.plotly_chart(fig, use_container_width=True,
                                     config={'displaylogo': False, 'scrollZoom': False,
                                             'modeBarButtonsToRemove': ['lasso2d', 'select2d']})
-                    st.caption("Выделите область мышью, чтобы увеличить; двойной щелчок — исходный масштаб. "
-                               "Тонкие линии — опорные скважины (цвета как на карте), толстые — синтетическая скважина.")
+                    st.caption("Выделите область мышью, чтобы увеличить; двойной щелчок – исходный масштаб. "
+                               "Тонкие линии – опорные скважины (цвета как на карте), толстые – синтетическая скважина.")
                     st.caption("Пласты: " + "; ".join(
                         f"{t['name']} {fmt_num(t['top'])}–{fmt_num(t['bot'])} м абс., "
                         f"мощность {fmt_num(t['bot'] - t['top'])} м"
@@ -2047,7 +1886,7 @@ def run_geo_app():
                 with k1:
                     chosen = st.multiselect("Скважины слева направо:", ids + list(ref_names),
                                             default=default_cols, key="corr_cols",
-                                            help="Порядок колонок — порядок выбора. Опорные скважины можно добавить "
+                                            help="Порядок колонок – порядок выбора. Опорные скважины можно добавить "
                                                  "для сравнения.")
                 with k2:
                     cm1 = st.selectbox("Метод", all_available_methods, format_func=method_label, key="corr_m1",
@@ -2056,7 +1895,7 @@ def run_geo_app():
                     opts2 = [None] + [o for o in all_available_methods if o != cm1]
                     _sanitize("corr_m2", opts2)
                     cm2 = st.selectbox("Второй метод", opts2, key="corr_m2",
-                                       format_func=lambda o: "—" if o is None else method_label(o),
+                                       format_func=lambda o: "–" if o is None else method_label(o),
                                        index=opts2.index('PS') if 'PS' in opts2 else 0)
                 if chosen:
                     columns = []
@@ -2077,14 +1916,11 @@ def run_geo_app():
                     st.plotly_chart(fig, use_container_width=True,
                                     config={'displaylogo': False, 'scrollZoom': False,
                                             'modeBarButtonsToRemove': ['lasso2d', 'select2d']})
-                    st.caption("Все скважины на одной шкале глубин. Второй метод — пунктиром со шкалой внизу. "
+                    st.caption("Все скважины на одной шкале глубин. Второй метод – пунктиром со шкалой внизу. "
                                "Профиль скважин по линии строится на вкладке карты.")
                 else:
                     st.info("Выберите скважины для схемы корреляции.")
 
-    # ------------------------------------------
-    # ВКЛАДКА 3: ЭКСПОРТ И ПРОЕКТ
-    # ------------------------------------------
     with tab_export:
         if not generated_wells:
             st.info("Нет данных для экспорта. Добавьте точки на карте.")
@@ -2104,7 +1940,7 @@ def run_geo_app():
             st.markdown("**Отбивки синтетических скважин** (абсолютные отметки, рассчитаны IDW по отбивкам опорных скважин)")
             st.dataframe(tops_table_for(generated_wells), use_container_width=True, hide_index=True)
             st.caption("Эта таблица попадает в архив отдельным файлом и в раздел ~Other каждого LAS. "
-                       "Там же записан номер варианта. Глубина в LAS — абсолютные отметки.")
+                       "Там же записан номер варианта. Глубина в LAS – абсолютные отметки.")
 
             e1, e2 = st.columns([2.2, 1])
             _sanitize("exp_methods", all_available_methods, multi=True)
@@ -2181,14 +2017,9 @@ def run_geo_app():
                                file_name="SynthGeoGen_project.zip", mime="application/zip",
                                use_container_width=True, type="primary")
 
-    # ------------------------------------------
-    # ВКЛАДКА 4: СПРАВКА
-    # ------------------------------------------
     with tab_help:
         st.markdown(HELP_MD)
 
-
-# Запуск модуля отдельно: streamlit run app_geo_cvae.py (основной вход — app.py)
 if __name__ == "__main__":
     st.set_page_config(page_title="SynthGeoGen", layout="wide")
     run_geo_app()
